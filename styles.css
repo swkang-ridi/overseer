@@ -215,17 +215,17 @@
 .sf-main [data-role='overseer.dotBusy'],
 .sf-main [data-role='overseer.dotCreating'],
 .sf-main [data-role='overseer.dotDeleting'],
-.sf-main [data-role='overseer.dotAgent'],
 .sf-main [data-role='overseer.dotTab'],
-.sf-main [data-role='overseer.dotTabAgent'],
 .sf-main [data-role='overseer.dotTabWaiting'],
 .sf-main [data-role='overseer.dotTabDone'],
 .sf-main [data-role='overseer.dotTabBusy'],
 .sf-main [data-role='overseer.dotTabFailed'] {
   border-radius: 50%;
 }
+/* Colour and motion mean something is happening, so an open session is a
+   small grey dot. */
 .sf-main [data-role='overseer.dotOpen'] {
-  background: var(--ok);
+  background: radial-gradient(circle 4px at 50% 50%, var(--t4) calc(100% - 0.6px), transparent 100%);
 }
 .sf-main [data-role='overseer.dotIdle'] {
   box-shadow: inset 0 0 0 1.5px var(--t4);
@@ -233,22 +233,30 @@
 .sf-main [data-role='overseer.dotBusy'] {
   background: var(--warn);
 }
-/* Live work pulses: green while an agent works, amber while setup creates the
-   worktree, red while it's being deleted. */
-.sf-main [data-role='overseer.dotAgent'] {
-  background: var(--ok);
-  animation: overseer-pulse-ok 1.6s ease-out infinite;
-}
-/* A working agent's tab dot: a soft glow rather than the row's ring. It's a
-   drop-shadow, which follows the painted circle, so it stays round and centred
-   wherever Tern snaps the dot's box. */
+/* An agent at work turns a ring, on its worktree and on its pane's row: a
+   shape no other state has, so it reads at a glance and in a still frame. */
+.sf-main [data-role='overseer.dotAgent'],
 .sf-main [data-role='overseer.dotTabAgent'] {
-  animation: overseer-pulse-tab 1.6s ease-in-out infinite;
+  box-sizing: border-box;
+  flex: none;
+  border: 2.5px solid rgb(from var(--accent) r g b / 25%);
+  border-top-color: var(--accent);
+  border-right-color: var(--accent);
+  border-radius: 50%;
+  animation: overseer-turn 0.9s linear infinite;
 }
-@keyframes overseer-pulse-tab {
-  0%, 100% { filter: drop-shadow(0 0 0 rgb(from var(--ok) r g b / 0%)); }
-  50% { filter: drop-shadow(0 0 3px rgb(from var(--ok) r g b / 100%)); }
+/* 10px in the 8px place of the other pane marks. */
+.sf-main [data-role='overseer.dotTabAgent'] {
+  width: 10px;
+  height: 10px;
+  min-width: 10px;
+  margin: 0 -1px;
+  border-width: 2px;
 }
+@keyframes overseer-turn {
+  to { transform: rotate(360deg); }
+}
+/* Setup pulses amber while it creates the worktree, red while it deletes it. */
 .sf-main [data-role='overseer.dotCreating'] {
   background: var(--warn);
   animation: overseer-pulse-warn 1.6s ease-out infinite;
@@ -256,10 +264,6 @@
 .sf-main [data-role='overseer.dotDeleting'] {
   background: var(--bad);
   animation: overseer-pulse-bad 1.2s ease-out infinite;
-}
-@keyframes overseer-pulse-ok {
-  from { box-shadow: 0 0 0 0 rgb(from var(--ok) r g b / 70%); }
-  to { box-shadow: 0 0 0 6px rgb(from var(--ok) r g b / 0%); }
 }
 @keyframes overseer-pulse-warn {
   from { box-shadow: 0 0 0 0 rgb(from var(--warn) r g b / 70%); }
@@ -288,7 +292,7 @@
   background-image: url("data:image/svg+xml;utf8,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20width=%2216%22%20height=%2216%22%20viewBox=%220%200%2016%2016%22%20fill=%22none%22%20stroke=%22%23ffffff%22%20stroke-width=%222.2%22%20stroke-linecap=%22round%22%20stroke-linejoin=%22round%22%3E%3Cpath%20d=%22M8%204.4v4.3%22/%3E%3Cpath%20d=%22M8%2011.7h.01%22%20stroke-width=%222.6%22/%3E%3C/svg%3E");
 }
 /* Finished out of sight: a bare check in the theme's green, no circle, so it
-   doesn't read as the plain green dot of an open session. Drawn with borders
+   doesn't read as a dot. Drawn with borders
    rather than an SVG so its colour follows the theme's --ok. */
 .sf-main [data-role='overseer.statusDone'] {
   position: relative;
@@ -315,12 +319,6 @@
   .sf-main [data-role='overseer.dotDeleting'] {
     animation: none;
   }
-  .sf-main [data-role='overseer.dotAgent'] {
-    box-shadow: 0 0 0 3px rgb(from var(--ok) r g b / 35%);
-  }
-  .sf-main [data-role='overseer.dotTabAgent'] {
-    filter: drop-shadow(0 0 1.5px rgb(from var(--ok) r g b / 70%));
-  }
   .sf-main [data-role='overseer.dotCreating'] {
     box-shadow: 0 0 0 3px rgb(from var(--warn) r g b / 35%);
   }
@@ -339,7 +337,6 @@
    wide, because Tern snaps the box's edges to whole pixels differently on each
    axis; a gradient circle is drawn to its own radius, round wherever it lands. */
 .sf-main [data-role='overseer.dotTab'],
-.sf-main [data-role='overseer.dotTabAgent'],
 .sf-main [data-role='overseer.dotTabWaiting'],
 .sf-main [data-role='overseer.dotTabDone'],
 .sf-main [data-role='overseer.dotTabBusy'],
@@ -350,9 +347,6 @@
   height: 8px;
   min-width: 8px;
   background: radial-gradient(circle 3.25px at 50% 50%, var(--tab-dot) calc(100% - 0.6px), transparent 100%);
-}
-.sf-main [data-role='overseer.dotTabAgent'] {
-  --tab-dot: var(--ok);
 }
 .sf-main [data-role='overseer.dotTabWaiting'] {
   --tab-dot: var(--warn);
