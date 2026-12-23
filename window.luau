@@ -1086,7 +1086,8 @@ local function sizeTo(cx, tab, pane, want)
 end
 
 -- Moves the slot into `tab`, left of everything, unless it is already there.
-local function pin(cx, tab)
+-- `fresh`: it was just opened, so the width it has is Tern's, not one you left it at.
+local function pin(cx, tab, fresh)
 	local pane = slot(cx)
 	if not pane then return end
 	local layout = cx.session:layout(tab)
@@ -1098,7 +1099,7 @@ local function pin(cx, tab)
 	end
 	local target = firstLeaf(layout.root, pane)
 	if not target then return end
-	if from then
+	if from and not fresh then
 		local current = leftShare(cx, from, pane)
 		if current and math.abs(current - share) > 0.01 then
 			share = math.clamp(current, 0.15, 0.6)
@@ -1193,7 +1194,7 @@ local function openPanel(cx, tab)
 	if not pane then report(cx, err or "Could not open the Projects panel"); return nil end
 	slotPane = pane
 	rendered[pane] = tern.json.encode(data)
-	if tab then pin(cx, tab) end
+	if tab then pin(cx, tab, true) end
 	return pane
 end
 

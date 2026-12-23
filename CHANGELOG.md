@@ -2,6 +2,12 @@
 
 What changed in each Overseer release, newest first. Settings › Help & Diagnostics › Changelog shows the same.
 
+## 2.15.1 (2026-12-23)
+
+### Fixed
+
+- Reopening the Projects panel in a tab with something on its right could make the panel up to 60% wide, and it kept that width
+
 ## 2.15.0 (2026-12-23)
 
 ### Removed
