@@ -2,6 +2,12 @@
 
 What changed in each Overseer release, newest first. Settings › Help & Diagnostics › Changelog shows the same.
 
+## 2.21.0 (2026-12-23)
+
+### Changed
+
+- A click anywhere on another worktree's card, its panes' rows included, opens that worktree where you left it. Only the worktree you're in lets you pick one of its panes
+
 ## 2.20.0 (2026-12-23)
 
 ### Changed
