@@ -534,8 +534,7 @@ local function model(cx)
 			item.coordination = coordinating
 			item.lead = if coordinating then leadOf(entry, worktree, agents, others) else nil
 			item.agentCount = #(agents[worktree.path] or {})
-			-- Worktrunk lists a new worktree as soon as its directory exists, while
-			-- its setup may still be running.
+			-- Git lists a new worktree while its setup may still be running.
 			item.creating = worktree.branch and creating[project.id] and creating[project.id][worktree.branch] or nil
 			if item.creating then item.creating.listed = true end
 			-- Looking at a worktree's session is reading what Overseer told it.
@@ -921,9 +920,7 @@ local function reconcileGone(cx, project, entry)
 	if pruned then tern.kv.set("rails", rails) end
 end
 
--- Periodic refreshes wait at least this many times the slowest last listing,
--- up to LISTING_SPACING_MAX_MS: `wt list` in a large repository costs seconds
--- of CPU, which slows every other program, Tern included.
+-- Space periodic refreshes by the slowest project's last status scan.
 local LISTING_SPACING = 20
 local LISTING_SPACING_MAX_MS = 120000
 local function listingCost()
@@ -933,7 +930,7 @@ local function listingCost()
 end
 
 -- `done` runs once every worktree listing this call started has finished.
-local function refresh(cx, done)
+local function refresh(cx, done, periodic)
 	lastRefresh = tern.now()
 	inferLinear()
 	local pending = 0
@@ -943,28 +940,43 @@ local function refresh(cx, done)
 			entry = { worktrees = {}, since = tern.now() }
 			cache[project.id] = entry
 		end
-		local mark = claim(entry, "loading", project, "wt list")
+		local mark = not (periodic and entry.cancelStatusScan) and claim(entry, "loading", project, "Git worktree list")
 		if mark then
 			pending += 1
 			refreshLinks(project, entry)
 			local started = tern.now()
 			wt.list(project, function(worktrees, err, nextCx)
 				release(entry, "loading", mark)
-				entry.error, entry.listMs = err, tern.now() - started
+				entry.error = err
 				track(project, entry, "Worktree listing", worktrees ~= nil, err)
-				local previous = {}
-				for _, tree in entry.worktrees do previous[tree.path] = tree.head end
 				if worktrees then
+					if entry.cancelStatusScan then entry.cancelStatusScan() end
+					local previous, oldByPath = {}, {}
+					for _, tree in entry.worktrees do
+						previous[tree.path], oldByPath[tree.path] = tree.head, tree
+					end
+					for _, tree in worktrees do
+						local old = oldByPath[tree.path]
+						if old and not tree.prunable and old.head == tree.head and old.branch == tree.branch then
+							tree.changes, tree.dirty, tree.conflicts = old.changes, old.dirty, old.conflicts
+							tree.status_unknown = old.status_unknown
+						end
+					end
 					entry.worktrees, entry.listedAt = worktrees, tern.now()
+					entry.cancelStatusScan = wt.scan_status(worktrees, function(statusCx)
+						entry.cancelStatusScan = nil
+						entry.listMs = tern.now() - started
+						if statusCx then redraw(statusCx) end
+					end)
 					if entry.staleSince then
 						oplog.write("info", { op = "refresh", event = "fresh", project = project.name,
 							detail = string.format("listed again after %.0f s", (tern.now() - entry.staleSince) / 1000) })
 						entry.staleSince = nil
 					end
-				end
-				if worktrees and nextCx then
-					reconcileGone(nextCx, project, entry)
-					railsAfterListing(nextCx, project, entry, previous)
+					if nextCx then
+						reconcileGone(nextCx, project, entry)
+						railsAfterListing(nextCx, project, entry, previous)
+					end
 				end
 				pending -= 1
 				if pending == 0 and done and nextCx then done(nextCx) end
@@ -988,7 +1000,7 @@ local function watchListings()
 		if not entry.staleSince and now - last > LISTING_STALE_MS then
 			entry.staleSince = last
 			local failing = entry.failing and entry.failing["Worktree listing"]
-			local state = if entry.loading then string.format("wt list started %.0f s ago and hasn't answered", (now - entry.loading) / 1000)
+			local state = if entry.loading then string.format("Git worktree list started %.0f s ago and hasn't answered", (now - entry.loading) / 1000)
 				elseif failing then "failing: " .. failing.err
 				else string.format("none started; the last refresh began %.0f s ago", (now - lastRefresh) / 1000)
 			local project = projectById(id)
@@ -2232,7 +2244,10 @@ local function requestWorktreeAction(cx, kind, path)
 	local family = {}
 	for _, other in entry.worktrees do
 		if ownerOf[other.path] == path then
-			table.insert(family, { path = other.path, label = names[other.path] or other.branch or other.path, dirty = other.dirty })
+			table.insert(family, {
+				path = other.path, label = names[other.path] or other.branch or other.path,
+				dirty = other.dirty, status_unknown = other.status_unknown,
+			})
 		end
 	end
 	if #family > 0 then
@@ -3250,13 +3265,11 @@ tick = function(cx)
 	if windows.due() then
 		separately("agents share", function(nextCx) if nextCx then windows.publish(nextCx, worktreeAgents(nextCx)) end end)
 	end
-	-- A hidden panel still refreshes, more slowly: the rails relay from what it
-	-- knows. A slow listing (`wt list` reads every worktree's status: seconds of
-	-- CPU in a large repository) spaces refreshes further apart.
+	-- A hidden panel refreshes more slowly. Slow status scans space refreshes further apart.
 	local interval = math.max(if #cx.canvas:list() > 0 then 15000 else 60000, listingCost())
 	if tern.now() - lastRefresh >= interval then
 		lastRefresh = tern.now()
-		separately("refresh", refresh)
+		separately("refresh", function(nextCx) refresh(nextCx, nil, true) end)
 	end
 	separately("mail", deliverMail)
 	separately("rails", flushRails)

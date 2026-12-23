@@ -89,23 +89,38 @@ local function resolve_wt()
 		or error("Worktrunk (wt) was not found. Install it and make wt available on Tern's PATH.", 0)
 end
 
-local function primary_checkout(porcelain)
-	local path = nil
-	local bare = false
+local function parse_git_worktrees(porcelain)
+	if string.sub(porcelain, -2) ~= "\0\0" then return nil end
+	local records, record = {}, nil
 	for field in string.gmatch(porcelain, "([^\0]*)\0") do
-		if field == "" then
-			if path and not bare then
-				return path
-			end
-			path = nil
-			bare = false
-		elseif string.sub(field, 1, 9) == "worktree " then
-			path = string.sub(field, 10)
+		if not record then
+			if string.sub(field, 1, 10) ~= "worktree /" then return nil end
+			record = { path = string.sub(field, 10) }
+		elseif field == "" then
+			table.insert(records, record)
+			record = nil
+		elseif string.sub(field, 1, 5) == "HEAD " then
+			record.head = string.sub(field, 6)
+		elseif string.sub(field, 1, 7) == "branch " then
+			local ref = string.sub(field, 8)
+			record.branch = string.match(ref, "^refs/heads/(.+)$") or ref
 		elseif field == "bare" then
-			bare = true
+			record.bare = true
+		elseif field == "prunable" or string.sub(field, 1, 9) == "prunable " then
+			record.prunable = true
 		end
 	end
-	return nil
+	return records
+end
+
+-- Git lists the primary checkout first, including a bare repository if present.
+local function git_worktrees(path, done)
+	git(path, { "worktree", "list", "--porcelain", "-z" }, function(result, err, cx)
+		if not result then done(nil, err, cx); return end
+		if result.status ~= 0 then done(nil, command_error("Cannot list worktrees", result), cx); return end
+		local records = parse_git_worktrees(result.stdout)
+		done(records, if records then nil else "Cannot read Git worktree list.", cx)
+	end)
 end
 
 local function discover_base(project, done)
@@ -190,16 +205,15 @@ function M.inspect(path, done)
 				return
 			end
 			local id = output_line(physical.stdout)
-			git(path, { "worktree", "list", "--porcelain", "-z" }, function(trees, trees_err, trees_cx)
+			git_worktrees(path, function(trees, trees_err, trees_cx)
 				if not trees then
 					done(nil, trees_err, trees_cx)
 					return
 				end
-				if trees.status ~= 0 then
-					done(nil, command_error("Cannot discover worktrees", trees), trees_cx)
-					return
+				local primary
+				for _, tree in trees do
+					if not tree.bare then primary = tree.path; break end
 				end
-				local primary = primary_checkout(trees.stdout)
 				if not primary then
 					done(nil, "This bare repository has no checkout. Add a Git worktree before adding this project.", trees_cx)
 					return
@@ -221,155 +235,92 @@ function M.inspect(path, done)
 	end)
 end
 
-local function require_array(value, label)
-	if type(value) ~= "table" then
-		error(label .. " must be a JSON array", 0)
-	end
-	if #value == 0 and tern.json.encode(value) ~= "[]" then
-		error(label .. " must be a JSON array, not an object", 0)
-	end
-	local count = 0
-	for key in pairs(value) do
-		if type(key) ~= "number" or key < 1 or key % 1 ~= 0 then
-			error(label .. " must be a JSON array", 0)
-		end
-		count += 1
-	end
-	if count ~= #value then
-		error(label .. " contains missing array entries", 0)
-	end
-end
-
--- Optional display details: absent or malformed values are dropped, not errors.
-local function count(value)
-	return if type(value) == "number" and value >= 0 then value else nil
-end
-
--- Ahead/behind counts. Worktrunk 0.81 names the upstream's remote `remote`;
--- earlier versions call it `name`.
-local function divergence(value)
-	if type(value) ~= "table" then return nil end
-	local ahead, behind = count(value.ahead), count(value.behind)
-	if not ahead or not behind then return nil end
-	local name = if type(value.name) == "string" then value.name elseif type(value.remote) == "string" then value.remote else nil
-	return { ahead = ahead, behind = behind, name = name }
-end
-
-local function sha_of(value)
-	return if type(value) == "table" and type(value.sha) == "string" then value.sha else nil
-end
-
--- `fallow audit` registers a detached worktree in the temp directory while it checks
--- out its base snapshot, then deregisters it. A listing that lands in that window has
--- no working-tree status for it, and it is never one of the user's worktrees.
+-- `fallow audit` briefly registers a detached snapshot that is not a user worktree.
 local function is_fallow_snapshot(path)
 	return string.find(path, "/fallow%-audit%-base%-[^/]*$") ~= nil
 end
 
-local function parse_worktrees(text, project)
-	local value = tern.json.decode(text)
-	local schema2 = type(value) == "table" and value.schema ~= nil
-	local items = value
-	if schema2 then
-		if value.schema ~= 2 then
-			error("Unsupported Worktrunk JSON schema: " .. tostring(value.schema), 0)
+function M.list(project, done)
+	git_worktrees(project.path, function(records, err, cx)
+		if not records then done(nil, err, cx); return end
+		local trees = {}
+		for index, tree in records do
+			if not tree.bare and not is_fallow_snapshot(tree.path) then
+				tree.is_main = index == 1 or tree.path == project.path
+				tree.status_unknown = tree.prunable
+				table.insert(trees, tree)
+			end
 		end
-		items = value.items
-	end
-	require_array(items, "Worktrunk listing")
-	local trees = {}
-	for index, row in ipairs(items) do
-		if type(row) ~= "table" then
-			error("Worktrunk row " .. tostring(index) .. " must be an object", 0)
-		end
-		if (schema2 and row.worktree ~= nil) or (not schema2 and row.kind == "worktree") then
-			local facts = row.worktree
-			local path = if schema2 then (if type(facts) == "table" then facts.path else nil) else row.path
-			local main = if schema2 then (if type(facts) == "table" then facts.main else nil) else row.is_main
-			local detached = if type(facts) == "table" then facts.detached else nil
-			local changes = if schema2 then (if type(facts) == "table" then facts.changes else nil) else row.working_tree
-			if type(path) ~= "string" or string.sub(path, 1, 1) ~= "/" or string.find(path, "\0", 1, true) then
-				error("Worktrunk returned a worktree without a valid absolute path", 0)
+		table.sort(trees, function(a, b)
+			if a.is_main ~= b.is_main then
+				return a.is_main
 			end
-			if is_fallow_snapshot(path) then
-				continue
-			end
-			if type(main) ~= "boolean" or type(detached) ~= "boolean" then
-				error("Worktrunk returned invalid main/detached flags for " .. path, 0)
-			end
-			if row.branch ~= nil and type(row.branch) ~= "string" then
-				error("Worktrunk returned an invalid branch for " .. path, 0)
-			end
-			if not detached and (row.branch == nil or row.branch == "") then
-				error("Worktrunk omitted the branch for " .. path, 0)
-			end
-			if type(changes) ~= "table" then
-				error("Worktrunk could not determine working-tree status for " .. path .. ". Refresh to try again.", 0)
-			end
-			local conflicts = row.operation_state == "conflicts"
-			local dirty = conflicts
-			for _, flag in ipairs({ "staged", "modified", "untracked", "renamed", "deleted" }) do
-				if type(changes[flag]) ~= "boolean" then
-					error("Worktrunk returned incomplete working-tree status for " .. path, 0)
-				end
-				dirty = dirty or changes[flag]
-			end
-			if changes.conflicted ~= nil and type(changes.conflicted) ~= "boolean" then
-				error("Worktrunk returned an invalid conflict flag for " .. path, 0)
-			end
-			conflicts = conflicts or changes.conflicted == true
-			dirty = dirty or conflicts
-			local diff = type(changes.diff) == "table" and changes.diff or {}
-			-- Worktrunk 0.81 moved the commit to `head`, and the ahead/behind counts to
-			-- `default_branch` and `upstream`; earlier versions use `commit`, `main` and `remote`.
-			local commit = sha_of(row.head) or sha_of(row.commit)
-			table.insert(trees, {
-				path = path, branch = if detached then nil else row.branch, is_main = main or path == project.path,
-				dirty = dirty, conflicts = conflicts, head = commit,
-				changes = {
-					staged = changes.staged, modified = changes.modified, untracked = changes.untracked,
-					renamed = changes.renamed, deleted = changes.deleted,
-					added_lines = count(diff.added), deleted_lines = count(diff.deleted),
-				},
-				-- Commits ahead/behind the default branch and the upstream.
-				base = divergence(row.default_branch) or divergence(row.main),
-				remote = divergence(row.upstream) or divergence(row.remote),
-			})
-		elseif not schema2 and type(row.kind) ~= "string" then
-			error("Worktrunk returned a row without a kind", 0)
-		end
-	end
-	table.sort(trees, function(a, b)
-		if a.is_main ~= b.is_main then
-			return a.is_main
-		end
-		local left = a.branch or a.path
-		local right = b.branch or b.path
-		return if left == right then a.path < b.path else left < right
+			local left = a.branch or a.path
+			local right = b.branch or b.path
+			return if left == right then a.path < b.path else left < right
+		end)
+		done(trees, nil, cx)
 	end)
-	return trees
 end
 
-function M.list(project, done)
-	local ok, wt = pcall(resolve_wt)
-	if not ok then
-		deferred_error(done, tostring(wt))
-		return
-	end
-	run({ wt, "-C", project.path, "list", "--format=json" }, function(result, err, cx)
-		if not result then
-			done(nil, err, cx)
-		elseif result.status ~= 0 then
-			done(nil, command_error("Cannot list worktrees", result), cx)
+local function parse_status(stdout)
+	if stdout ~= "" and string.sub(stdout, -1) ~= "\0" then return nil end
+	local changes = { staged = false, modified = false, untracked = false, renamed = false, deleted = false }
+	local conflicts, source_path = false, false
+	for field in string.gmatch(stdout, "([^\0]*)\0") do
+		if source_path then
+			source_path = false
 		else
-			local parsed, trees = pcall(parse_worktrees, result.stdout, project)
-			if parsed then
-				done(trees, nil, cx)
+			local code = string.sub(field, 1, 2)
+			local x, y = string.sub(code, 1, 1), string.sub(code, 2, 2)
+			if string.sub(field, 3, 3) ~= " " then return nil end
+			if code == "??" then
+				changes.untracked = true
+			elseif x == "U" or y == "U" or code == "AA" or code == "DD" then
+				conflicts = true
 			else
-				done(nil, "Cannot read Worktrunk JSON: " .. tostring(trees), cx)
+				changes.staged = changes.staged or x ~= " "
+				changes.modified = changes.modified or y == "M" or y == "T"
+				changes.deleted = changes.deleted or x == "D" or y == "D"
+				changes.renamed = changes.renamed or x == "R" or y == "R"
+				-- In porcelain -z, a rename or copy has a second, separate path field.
+				source_path = x == "R" or y == "R" or x == "C" or y == "C"
 			end
 		end
+	end
+	if source_path then return nil end
+	return changes, stdout ~= "", conflicts
+end
+
+-- The list is already usable. Limit concurrent index scans and stop queuing
+-- more when a newer listing supersedes this one.
+function M.scan_status(trees, done)
+	local index, active, cancelled = 1, 0, false
+	local function start_next()
+		while trees[index] and trees[index].prunable do index += 1 end
+		local tree = trees[index]
+		if not tree then return end
+		index += 1
+		active += 1
+		git(tree.path, { "status", "--porcelain=v1", "-z", "--no-ahead-behind", "--untracked-files=normal" }, function(result, _err, cx)
+			if cancelled then return end
+			local changes, dirty, conflicts
+			if result and result.status == 0 then
+				changes, dirty, conflicts = parse_status(result.stdout)
+			end
+			tree.changes, tree.dirty, tree.conflicts = changes, dirty, conflicts
+			tree.status_unknown = changes == nil
+			active -= 1
+			start_next()
+			if active == 0 then done(cx) end
+		end)
+	end
+	budget.later("worktree status", 0, function(cx)
+		if cancelled then return end
+		for _ = 1, 4 do start_next() end
+		if active == 0 then done(cx) end
 	end)
+	return function() cancelled = true end
 end
 
 local function branch_error(branch)
@@ -487,31 +438,6 @@ function M.new_commits(project, from, to, limit, done)
 	end)
 end
 
--- done({{path, branch?}, …}, err, cx): Git's own worktree list, the primary
--- checkout first. It takes milliseconds, where `wt list` reads every
--- worktree's status (over a second, and several seconds of CPU, in a large
--- repository).
-local function git_worktrees(project, done)
-	git(project.path, { "worktree", "list", "--porcelain", "-z" }, function(result, err, cx)
-		if not result then done(nil, err, cx); return end
-		if result.status ~= 0 then done(nil, command_error("Cannot list worktrees", result), cx); return end
-		local records, record = {}, {}
-		for field in string.gmatch(result.stdout, "([^\0]*)\0") do
-			if field == "" then
-				if record.path then table.insert(records, record) end
-				record = {}
-			elseif string.sub(field, 1, 9) == "worktree " then
-				record.path = string.sub(field, 10)
-			elseif string.sub(field, 1, 7) == "branch " then
-				local ref = string.sub(field, 8)
-				record.branch = string.match(ref, "^refs/heads/(.+)$") or ref
-			end
-		end
-		if record.path then table.insert(records, record) end
-		done(records, nil, cx)
-	end)
-end
-
 -- Everything an existing branch can be, read from local refs only (nothing is
 -- fetched): done({locals = {[name] = date}, remotes = {{ref = "origin/x",
 -- remote, branch, date}, …}, order = {{local = name} | {remote = index}, …}
@@ -549,7 +475,7 @@ local function branch_refs(project, done)
 					end
 				end
 			end
-			git_worktrees(project, function(trees, trees_err, trees_cx)
+			git_worktrees(project.path, function(trees, trees_err, trees_cx)
 				if not trees then done(nil, trees_err, trees_cx); return end
 				for _, tree in trees do
 					if tree.branch then found.worktrees[tree.branch] = tree.path end
@@ -677,7 +603,7 @@ end
 -- worktree list. Whether it's clean is local_changes' to say; the helper
 -- checks again anyway.
 function M.validate_removal(project, worktree, done)
-	git_worktrees(project, function(records, err, cx)
+	git_worktrees(project.path, function(records, err, cx)
 		if not records then done(nil, err, cx); return end
 		for index, current in records do
 			if current.path == worktree.path then
@@ -835,7 +761,7 @@ function M.pull_request_choices(project, done)
 					})
 				end
 			end
-			git_worktrees(project, function(trees, _trees_err, trees_cx)
+			git_worktrees(project.path, function(trees, _trees_err, trees_cx)
 				local worktrees = {}
 				for _, tree in trees or {} do
 					if tree.branch then worktrees[tree.branch] = tree.path end
@@ -906,7 +832,7 @@ function M.resolve_pull_request(project, number, done)
 			end
 			pull_request_branch(project, pr, function(branch, branch_err, branch_cx)
 				if not branch then done(nil, branch_err, branch_cx); return end
-				git_worktrees(project, function(trees, trees_err, trees_cx)
+				git_worktrees(project.path, function(trees, trees_err, trees_cx)
 					if not trees then done(nil, trees_err, trees_cx); return end
 					for _, tree in trees do
 						if tree.branch == branch then

@@ -167,14 +167,6 @@ local function plural(n, word)
 	return tostring(n) .. " " .. word .. (if n == 1 then "" else "s")
 end
 
-local function divergence(value)
-	if value.ahead == 0 and value.behind == 0 then return "up to date" end
-	local parts = {}
-	if value.ahead > 0 then table.insert(parts, tostring(value.ahead) .. " ahead") end
-	if value.behind > 0 then table.insert(parts, tostring(value.behind) .. " behind") end
-	return table.concat(parts, ", ")
-end
-
 -- What a forced deletion loses, like `git status --short` with line counts:
 -- the status code in amber, the path with its directory muted, the counts
 -- green and red. It scrolls past a dozen lines.
@@ -206,24 +198,19 @@ local function details(worktree, branch)
 	local lines = { branch, worktree.path, "" }
 	if worktree.conflicts then table.insert(lines, "Merge conflicts: resolve them before continuing") end
 	local changes = worktree.changes
-	if worktree.dirty and changes then
+	if worktree.status_unknown then
+		table.insert(lines, "Working-tree status: Unknown")
+	elseif not changes then
+		table.insert(lines, "Checking working-tree status…")
+	elseif worktree.dirty then
 		local kinds = {}
 		for _, kind in { { "staged", "staged" }, { "modified", "edited" }, { "renamed", "renamed" },
 			{ "deleted", "deleted" }, { "untracked", "new files" } } do
 			if changes[kind[1]] then table.insert(kinds, kind[2]) end
 		end
-		local parts = {}
-		if changes.added_lines and changes.deleted_lines and changes.added_lines + changes.deleted_lines > 0 then
-			table.insert(parts, "+" .. tostring(changes.added_lines) .. " −" .. tostring(changes.deleted_lines))
-		end
-		if #kinds > 0 then table.insert(parts, table.concat(kinds, ", ")) end
-		if #parts > 0 then table.insert(lines, "Uncommitted: " .. table.concat(parts, " · ")) end
-	elseif not worktree.dirty then
+		if #kinds > 0 then table.insert(lines, "Uncommitted: " .. table.concat(kinds, ", ")) end
+	else
 		table.insert(lines, "No uncommitted changes")
-	end
-	if worktree.base then table.insert(lines, "Default branch: " .. divergence(worktree.base)) end
-	if worktree.remote then
-		table.insert(lines, (worktree.remote.name or "Upstream") .. ": " .. divergence(worktree.remote))
 	end
 	local pr = worktree.pr and PR_STATES[worktree.pr.state]
 	if pr then table.insert(lines, "PR #" .. tostring(worktree.pr.number) .. " · " .. pr.label) end
@@ -407,7 +394,9 @@ local function worktreeNode(worktree, activePath)
 		text("branch", label, "overseer.branch"),
 	}
 	-- The conflicts badge already says the worktree has unfinished changes.
-	if worktree.dirty and not worktree.conflicts then
+	if worktree.status_unknown and not worktree.creating then
+		table.insert(head, badge("unknown", "Unknown", "neutral", "Working-tree status unavailable"))
+	elseif worktree.dirty and not worktree.conflicts then
 		table.insert(head, text("dirty", "✱", "overseer.dirtyMark", { title = "Uncommitted changes" }))
 	end
 	if worktree.is_main then
@@ -489,7 +478,8 @@ local function worktreeNode(worktree, activePath)
 				elseif AGENT_STATUS[worktree.agent] then ", " .. string.lower(AGENT_STATUS[worktree.agent].title)
 				elseif worktree.session then ", session open"
 				else ", open session")
-			.. (if worktree.conflicts then ", merge conflicts" elseif worktree.dirty then ", uncommitted changes" else "")
+			.. (if worktree.status_unknown and not worktree.creating then ", unknown working-tree status"
+				elseif worktree.conflicts then ", merge conflicts" elseif worktree.dirty then ", uncommitted changes" else "")
 			.. (if worktree.iced then ", in the Ice Box" else ""),
 		actions = {
 			-- While setup runs, the row leads to the setup tab, not into the worktree.
@@ -539,7 +529,11 @@ local function confirmationNode(request, deleteBranches)
 		local rows = {}
 		for index, child in ipairs(request.children) do
 			local spans = { ui.span(child.label) }
-			if child.dirty then table.insert(spans, ui.span("  ✱ uncommitted, kept", "warning")) end
+			if child.dirty then
+				table.insert(spans, ui.span("  ✱ uncommitted, kept", "warning"))
+			elseif child.status_unknown then
+				table.insert(spans, ui.span("  Unknown; checked before deletion", "muted"))
+			end
 			table.insert(rows, ui.node("text", { key = "s" .. tostring(index), spans = spans, wrap = "none", truncate = "end" }))
 		end
 		table.insert(body, ui.node("col", { key = "family", role = "overseer.family", gap = "xs" }, {
