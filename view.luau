@@ -678,13 +678,6 @@ function View.render(model)
 		-- Overseer's own cog (styles.css, icons.css), not Tern's gear, whose hole sits low.
 		button("settings", "", "settings", { role = "overseer.settingsButton", variant = "quiet", size = "sm", title = "Overseer Settings" }),
 	}
-	-- Only while a newer Overseer is out (update.luau).
-	if model.update then
-		table.insert(header, button("update", "Update", "update", {
-			variant = "primary", size = "sm",
-			title = string.format("Update Overseer to %s (you have %s)", model.update.latest, tostring(model.update.installed)),
-		}))
-	end
 	table.insert(header, ui.node("row", { key = "spacer", grow = 1 }, {}))
 	table.insert(header, ui.node("buttons", { key = "actions", variant = "toolbar", size = "sm", label = "Projects" }, {
 		button("add", "", "add", { icon = "folder-plus", title = "Add an existing Git repository" }),

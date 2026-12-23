@@ -6,7 +6,6 @@ local budget = require("./budget")
 local oplog = require("./oplog")
 local omplink = require("./omplink")
 local Prefs = require("./prefs")
-local update = require("./update")
 local windows = require("./windows")
 local awake = require("./awake")
 
@@ -484,13 +483,10 @@ local function model(cx)
 			end
 		end
 	end
-	local newer = update.available()
 	local result = {
 		projects = {}, collapsed = collapsed, confirmation = confirmation,
 		showIcebox = showIcebox, iceboxEnabled = iceboxOn, refreshing = spinning ~= nil,
 		awake = awake.state(), deleteBranches = prefs.deleteBranches,
-		-- A newer Overseer this copy can update to: the header's Update button.
-		update = if newer then { latest = newer, installed = update.installed } else nil,
 		-- Kept a little past the toast's own 5.2 s, then dropped from the view.
 		notice = if notice and os.time() - notice.at < NOTICE_KEEP_S then notice else nil,
 	}
@@ -1018,7 +1014,6 @@ local function refreshByHand(cx)
 	-- An explicit refresh also re-checks pull requests immediately.
 	for _, entry in cache do entry.prAt = nil end
 	if linearDefault == false then linearDefault = nil end
-	update.check(redraw, true)
 	refresh(cx, function(doneCx)
 		local function stop(stopCx)
 			if spinning == mark then spinning = nil end
@@ -2932,19 +2927,6 @@ local function runSetup(cx)
 	end
 end
 
--- Update in the header: updates this copy in a terminal tab (see update.luau).
--- Tern reloads the plugin once its files change, and the button goes with it.
-local function runUpdate(cx)
-	local latest = update.available()
-	local commandLine, cwd = update.command()
-	if not latest or not commandLine then return end
-	if terminalTab(cx, "Update Overseer", { command = commandLine, cwd = cwd }) then
-		update.started()
-		oplog.write("info", { op = "update", event = "started",
-			detail = string.format("%s → %s: %s", tostring(update.installed), latest, commandLine) })
-	end
-end
-
 local TICKET_PROMPT = "Please read ticket %s to understand your task and ask any questions you have before we start"
 
 local function projectNames()
@@ -3051,7 +3033,6 @@ local function canvasAction(ev, cx)
 	end
 	if not requireLocal(cx) then return end
 	if ev.act == "add" then pickProject(cx)
-	elseif ev.act == "update" then runUpdate(cx)
 	elseif ev.act == "refresh" then
 		refreshByHand(cx)
 	elseif ev.act == "collapse" then collapsed[ev.value] = not collapsed[ev.value]; redraw(cx)
@@ -3119,7 +3100,7 @@ for _, act in {
 	"settings", "add", "refresh", "collapse", "create", "open-worktree", "link", "icebox-add", "icebox-remove",
 	"toggle-icebox", "remove-project", "visualize", "rename",
 	"close-session", "delete-worktree", "confirm", "confirm-all", "cancel", "tab", "fold", "move-under", "make-top-level",
-	"make-lead", "create-child", "coordination-on", "coordination-off", "open-branch", "restore-project", "update",
+	"make-lead", "create-child", "coordination-on", "coordination-off", "open-branch", "restore-project",
 	"toggle-awake", "awake-on", "awake-auto", "awake-off",
 } do CANVAS_ACTIONS[act] = true end
 
@@ -3246,14 +3227,6 @@ tick = function(cx)
 		end)
 	end
 	if tern.kv.get("setup-request") ~= nil then separately("setup", runSetup) end
-	update.check(redraw)
-	local updated = update.finished()
-	if updated then
-		separately("updated", function(nextCx)
-			oplog.write("info", { op = "update", event = "finished", detail = updated })
-			notify(nextCx, "info", "Overseer updated", "Now on " .. updated)
-		end)
-	end
 	separately("job check", checkJobs)
 	separately("creation progress", trackCreations)
 	-- In case an agent_state event was missed (see listAgents).

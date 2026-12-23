@@ -2,6 +2,12 @@
 
 What changed in each Overseer release, newest first. Settings › Help & Diagnostics › Changelog shows the same.
 
+## 2.15.0 (2026-12-23)
+
+### Removed
+
+- The hourly check for a newer Overseer, and the **Update** button it showed. Update with `tern plugin install github.com/swkang-ridi/overseer --force`
+
 ## 2.14.0 (2026-12-23)
 
 ### Added
