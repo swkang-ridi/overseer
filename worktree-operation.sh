@@ -75,7 +75,7 @@ remove_worktree() {
     # worktree's uncommitted changes in Overseer. Without --no-delete-branch,
     # wt deletes the branch only when it's merged; unmerged branches stay.
     local force=$1 keep_branch=$2 root common target_common git_dir branch changes
-    local args=(--foreground)
+    local args=()
     if [ "$keep_branch" = yes ]; then
         args+=(--no-delete-branch)
     fi
@@ -101,7 +101,15 @@ remove_worktree() {
     else
         args+=(--force)
     fi
-    "$wt" -C "$repo" remove "${args[@]}" -- "$target"
+    # By default wt moves the directory to its trash, in the Git directory, and
+    # deletes it in the background: deleting a large one takes many seconds.
+    # On another volume it can't be moved, and wt's background work runs at the
+    # lowest priority, so there it's deleted in the foreground.
+    if [ "$(/usr/bin/stat -f %d "$target")" != "$(/usr/bin/stat -f %d "$common")" ]; then
+        args+=(--foreground)
+    fi
+    # An empty array is unset to `set -u` in macOS's Bash 3.2.
+    "$wt" -C "$repo" remove ${args[@]+"${args[@]}"} -- "$target"
     local status=$?
     if [ "$status" -eq 0 ] && [ -e "$target" ]; then
         printf 'Removal returned success but the worktree path still exists.\n' >&2
@@ -138,6 +146,14 @@ case "$mode" in
             export WORKTRUNK_WORKTREE_PATH="$worktree_path"
         elif [ "$?" -ne 1 ]; then
             exit 1
+        fi
+        # Git writes a checkout's files one at a time by default. Several at
+        # once take less than half the time in a large repository; Git itself
+        # keeps to one for a small checkout. Your own setting wins.
+        if ! git -C "$repo" config --get checkout.workers >/dev/null; then
+            count=${GIT_CONFIG_COUNT:-0}
+            export "GIT_CONFIG_KEY_$count=checkout.workers" "GIT_CONFIG_VALUE_$count=8"
+            export GIT_CONFIG_COUNT=$((count + 1))
         fi
         ;;
 esac
