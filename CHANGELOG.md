@@ -2,6 +2,12 @@
 
 What changed in each Overseer release, newest first. Settings › Help & Diagnostics › Changelog shows the same.
 
+## 2.17.1 (2026-12-23)
+
+### Fixed
+
+- PR icons and numbers, the New worktree page's pull requests and **Visualize PR** work in a repository whose origin uses an SSH host alias, such as `git@github.com-work:owner/repo.git`. Overseer took it for a repository outside GitHub
+
 ## 2.17.0 (2026-12-23)
 
 ### Added

@@ -712,13 +712,19 @@ function M.removal_command(project, worktree, receipt, force, deleteBranch)
 	return operation_command(mode, project, worktree.path, worktree.branch or "", receipt)
 end
 
--- "git@github.com:owner/repo.git", "https://github.com/owner/repo", "ssh://git@github.com/owner/repo.git"
+-- "git@github.com:owner/repo.git", "https://github.com/owner/repo", "ssh://git@github.com/owner/repo.git",
+-- and the SSH host aliases that pick one of several accounts: "git@github.com-work:owner/repo.git"
 local function github_repo(url)
 	local owner, name = string.match(url, "github%.com[:/]([^/]+)/([^/]+)$")
+	if not owner then
+		owner, name = string.match(url, "github%.com[-_][%w._-]*[:/]([^/]+)/([^/]+)$")
+	end
 	if not owner then return nil end
 	name = string.gsub(name, "%.git$", "")
 	return owner, name
 end
+
+M.github_repo = github_repo
 
 -- done(repo, err, cx, gh): origin's GitHub repository ("owner/name") and the
 -- `gh` that reaches it.
