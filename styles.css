@@ -90,11 +90,11 @@
 .sf-main [data-role='overseer.project'] > [data-role='overseer.worktree'],
 .sf-main [data-role='overseer.lineage'] {
   border-radius: 10px;
-  background: rgb(from var(--t1) r g b / 2.5%);
+  background: rgb(from var(--t1) r g b / 1.5%);
 }
 .sf-main [data-role='overseer.worktree']:hover,
 .sf-main [data-role='overseer.project'] > [data-role='overseer.worktree']:hover {
-  background: rgb(from var(--t1) r g b / 5%);
+  background: rgb(from var(--t1) r g b / 4%);
 }
 .sf-main [data-role='overseer.worktree'][data-mark='active'],
 .sf-main [data-role='overseer.project'] > [data-role='overseer.worktree'][data-mark='active'] {
