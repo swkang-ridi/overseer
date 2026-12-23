@@ -100,6 +100,54 @@ test("the log can't tell two projects of one name apart, so neither imports", fu
 	equal(shown({ MAIN, tree("old") }, {}, { PROJECT, { id = "/other/.git", name = "repo" } }), "")
 end)
 
+test("a worktree made elsewhere stays listed once added", function()
+	local trees = { MAIN, tree("mine"), tree("outside") }
+	created("mine")
+	equal(shown(trees), "mine")
+	Managed.show(PROJECT.id, "/wt/outside", true)
+	equal(shown(trees), "mine outside")
+	equal(shown(trees), "mine outside")
+end)
+
+test("adding before the first listing keeps the import from the log", function()
+	stub.log = { { op = "create", event = "finished", project = "repo", branch = "old" } }
+	Managed.show(PROJECT.id, "/wt/outside", true)
+	equal(shown({ MAIN, tree("old"), tree("outside") }), "old outside")
+end)
+
+test("a removed worktree stays out, though a listed one owns it, until it's added again", function()
+	local trees, parents = { MAIN, tree("task"), tree("child") }, { child = "task" }
+	created("task")
+	equal(shown(trees, parents), "task child")
+	Managed.show(PROJECT.id, "/wt/child", false)
+	equal(shown(trees, parents), "task")
+	equal(shown(trees, parents), "task")
+	Managed.show(PROJECT.id, "/wt/child", true)
+	equal(shown(trees, parents), "task child")
+end)
+
+test("removing the owner leaves its sub-worktrees listed", function()
+	local trees, parents = { MAIN, tree("task"), tree("child") }, { child = "task" }
+	created("task")
+	shown(trees, parents)
+	Managed.show(PROJECT.id, "/wt/task", false)
+	equal(shown(trees, parents), "child")
+end)
+
+test("a new worktree at a removed one's path shows", function()
+	created("mine")
+	shown({ MAIN, tree("mine", "/wt/a") })
+	Managed.show(PROJECT.id, "/wt/a", false)
+	equal(shown({ MAIN, tree("mine", "/wt/a") }), "")
+	-- Deleted and created again, with and without a listing in between.
+	created("again")
+	equal(shown({ MAIN, tree("again", "/wt/a") }), "again")
+	Managed.show(PROJECT.id, "/wt/a", false)
+	shown({ MAIN })
+	created("later")
+	equal(shown({ MAIN, tree("later", "/wt/a") }), "later")
+end)
+
 test("a listing that changes nothing writes nothing", function()
 	created("mine")
 	shown({ MAIN, tree("mine") })

@@ -632,7 +632,7 @@ local function refresh(cx, done, periodic)
 							tree.status_unknown = old.status_unknown
 						end
 					end
-					entry.worktrees, entry.listedAt = visible, tern.now()
+					entry.worktrees, entry.listed, entry.listedAt = visible, worktrees, tern.now()
 					entry.cancelStatusScan = wt.scan_status(visible, function(statusCx)
 						entry.cancelStatusScan = nil
 						entry.listMs = tern.now() - started
@@ -1000,15 +1000,24 @@ local function closeGuard(cx, path)
 	local session = Store.boundSession(path, Store.sessionsById(cx))
 	if not session then return nil, nil end
 	if session.locked then return nil, "Unlock the session first." end
+	return session, nil
+end
+
+-- A creation's or deletion's tab opens in the session you were in, which may be
+-- another worktree's. Moves those tabs out of a session about to close, so the
+-- operations go on. Returns an error when one can't move.
+local function moveJobTabs(cx, from, to)
 	local tabs = {}
-	for _, tab in cx.session:tabs() do tabs[tab.id] = tab.session end
+	for _, tab in cx.session:tabs() do tabs[tab.id] = tab end
 	for _, job in Store.records("jobs") do
-		local tab = cx.session:tab_of(job.pane)
-		if tab and tabs[tab] == session.id then
-			return nil, "Finish or cancel the running operation."
+		local tab = tabs[cx.session:tab_of(job.pane)]
+		if tab and tab.session == from then
+			local moved, err = cx.layout:move_to_new_tab(job.pane, to, { focus = false })
+			if not moved then return "Couldn't move the running operation's tab: " .. tostring(err) end
+			cx.layout:name_tab(moved, tab.name)
 		end
 	end
-	return session, nil
+	return nil
 end
 
 local function closeManagedSession(cx, path, expected)
@@ -1019,7 +1028,8 @@ local function closeManagedSession(cx, path, expected)
 	local session, err = closeGuard(cx, path)
 	if err then return false, err end
 	if session then
-		if cx.sessions:current().id == session.id then
+		local shown = cx.sessions:current()
+		if shown.id == session.id then
 			-- Land in the project's primary checkout session when it's open (it also
 			-- holds a deletion's output tab); otherwise any other session.
 			local replacement
@@ -1031,11 +1041,13 @@ local function closeManagedSession(cx, path, expected)
 					replacement = replacement or other
 				end
 			end
-			if replacement then
-				cx.sessions:switch(replacement.id)
-			else
-				cx.sessions:create({ name = "Projects", cwd = project and project.path })
-			end
+			shown = replacement or cx.sessions:create({ name = "Projects", cwd = project and project.path })
+			local moveError = moveJobTabs(cx, session.id, shown.id)
+			if moveError then return false, moveError end
+			if replacement then cx.sessions:switch(replacement.id) end
+		else
+			local moveError = moveJobTabs(cx, session.id, shown.id)
+			if moveError then return false, moveError end
 		end
 		-- The panel lives in the shown tab: take it into the session shown now,
 		-- or it closes with this one.
@@ -1402,6 +1414,72 @@ local function moveUnder(cx, path)
 	end)
 end
 
+-- Shows the change to what a project lists at once, from Git's last listing;
+-- the refresh reads the statuses of what's new.
+local function relist(cx, project)
+	local entry = cache[project.id]
+	if entry and entry.listed then
+		entry.worktrees = Managed.select(project, Store.projects(), entry.listed, entry.parents or {})
+	end
+	refresh(cx)
+end
+
+-- Add existing worktree… on a project's menu: lists one made outside Overseer.
+local function addExisting(cx, id)
+	local project = Store.projectById(id)
+	if not project then report(cx, "Project not found. Refresh Projects."); return end
+	wt.list(project, function(trees, err, nextCx)
+		if not nextCx then return end
+		if not trees then report(nextCx, err, "Couldn't list worktrees"); return end
+		local shown = {}
+		for _, tree in (cache[id] and cache[id].worktrees or {}) do shown[tree.path] = true end
+		local home = tern.getenv("HOME")
+		local items = {}
+		for _, tree in trees do
+			if not tree.is_main and not tree.prunable and not shown[tree.path] then
+				local under = home and string.sub(tree.path, 1, #home + 1) == home .. "/"
+				table.insert(items, {
+					label = tree.branch or "Detached HEAD", icon = "branch", path = tree.path,
+					detail = if under then "~" .. string.sub(tree.path, #home + 1) else tree.path,
+				})
+			end
+		end
+		if #items == 0 then
+			nextCx:toast("info", "Nothing to add", "Projects lists every worktree of " .. notificationLabel(project.name) .. ".")
+			return
+		end
+		nextCx:pick({
+			items = items, icon = "branch", action = "add",
+			placeholder = "Add a worktree of " .. project.name .. " to Projects",
+		}):next(function(item, _pickErr, pickedCx)
+			if not item or not pickedCx or type(item.path) ~= "string" then return end
+			Managed.show(project.id, item.path, true)
+			relist(pickedCx, project)
+		end)
+	end)
+end
+
+-- Remove from Projects on a worktree's menu: only the panel forgets it. Undo on
+-- its toast lists it again: path -> project id, in memory.
+local leftOut = {}
+local function leaveOut(cx, path)
+	local project, worktree = findWorktree(path)
+	if not project then report(cx, "Worktree not found. Refresh Projects."); return end
+	Managed.show(project.id, path, false)
+	leftOut[path] = project.id
+	notify(cx, "info", "Removed from Projects", notificationLabel(worktree.branch or "Detached HEAD"),
+		{ label = "Undo", action = "show-worktree=" .. path })
+	relist(cx, project)
+end
+
+local function undoLeaveOut(cx, path)
+	local project = leftOut[path] and Store.projectById(leftOut[path])
+	leftOut[path] = nil
+	if not project then return end
+	Managed.show(project.id, path, true)
+	relist(cx, project)
+end
+
 local function makeTopLevel(cx, path)
 	local project, worktree = findWorktree(path)
 	if not project or not worktree.branch then report(cx, "Worktree not found. Refresh Projects."); return end
@@ -1691,9 +1769,9 @@ local function jobFinished(cx, job, status)
 	local seconds = math.max(0, os.time() - (job.started or os.time()))
 	-- Before the tab closes: a setup that printed warnings goes in the
 	-- operation log, with its first warning, and nowhere else.
-	local warnings = {}
+	local warnings, detail = {}, nil
 	if cx.session:pane(job.pane) then
-		warnings = oplog.warnings(oplog.readPane(cx, job.pane, oplog.READ_LINES, true) or {})
+		warnings, detail = oplog.warnings(oplog.readPane(cx, job.pane, oplog.READ_LINES, true) or {})
 	end
 	-- On success the output tab has served its purpose: close it (its helper is
 	-- only waiting for Enter). Failures keep it open with the error on screen,
@@ -1704,7 +1782,7 @@ local function jobFinished(cx, job, status)
 	oplog.write(if succeeded and #warnings == 0 then "info" else "warn", {
 		op = if job.kind == "remove" then "remove" else "create", event = if succeeded then "finished" else "failed",
 		project = project and project.name, branch = job.branch, path = job.path, status = status, seconds = seconds,
-		warnings = if #warnings > 0 then #warnings else nil, detail = warnings[1],
+		warnings = if #warnings > 0 then #warnings else nil, detail = detail,
 	})
 	if job.kind == "remove" then
 		if succeeded then
@@ -2038,6 +2116,11 @@ local function canvasAction(ev, cx)
 		refreshByHand(cx)
 	elseif ev.act == "collapse" then collapsed[ev.value] = not collapsed[ev.value]; redraw(cx)
 	elseif ev.act == "fold" then folded[ev.value] = if folded[ev.value] then nil else true; redraw(cx)
+	elseif ev.act == "add-worktree" then
+		-- From a project's menu, or the button of an empty project (`value` is its id).
+		addExisting(cx, view.projectId(ev.node) or ev.value)
+	elseif ev.act == "remove-worktree" then leaveOut(cx, view.worktreePath(ev.node))
+	elseif ev.act == "show-worktree" then undoLeaveOut(cx, ev.value)
 	elseif ev.act == "move-under" then moveUnder(cx, view.worktreePath(ev.node))
 	elseif ev.act == "make-top-level" then makeTopLevel(cx, view.worktreePath(ev.node))
 	elseif ev.act == "create" then
@@ -2099,7 +2182,7 @@ end
 local CANVAS_ACTIONS = {}
 for _, act in {
 	"settings", "add", "refresh", "collapse", "create", "open-worktree", "link", "icebox-add", "icebox-remove",
-	"toggle-icebox", "remove-project", "visualize", "rename",
+	"toggle-icebox", "remove-project", "visualize", "rename", "add-worktree", "remove-worktree", "show-worktree",
 	"close-session", "delete-worktree", "confirm", "confirm-all", "cancel", "tab", "fold", "move-under", "make-top-level",
 	"make-lead", "create-child", "coordination-on", "coordination-off", "open-branch", "restore-project",
 	"toggle-awake", "awake-on", "awake-auto", "awake-off",

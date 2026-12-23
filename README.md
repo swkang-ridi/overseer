@@ -64,7 +64,7 @@ That's it. Tern downloads Overseer into its own plugins folder and loads it; no 
 1. **Show Projects** with <kbd>⌘</kbd><kbd>⌥</kbd><kbd>⇧</kbd><kbd>P</kbd>.
 2. **Add a repo** with **+** in the panel's header.
 3. **Open a worktree** by clicking its row.
-4. **Start a new one** with **+** next to a project: on a new branch, a branch that already exists (yours, or a teammate's on the remote), or an open pull request. The panel lists these and the sub-worktrees agents make under them, not worktrees made outside Overseer.
+4. **Start a new one** with **+** next to a project: on a new branch, a branch that already exists (yours, or a teammate's on the remote), or an open pull request. The panel lists these and the sub-worktrees agents make under them. For a worktree made outside Overseer, right-click the project → **Add existing worktree…**.
 5. **Keep your Mac awake** with the coffee button after ↻ in the panel's header: click to toggle **On** / **Off**, or right-click for **While agents work** (uses `caffeinate -i -s`, so lid-closed works while plugged in).
 6. **Right-click** a worktree or project for everything else, and open **Settings** with the cog next to Projects: the Ice Box, whether deleting a worktree also deletes its merged branch, whether rows show their PR number, keeping your Mac awake, each project's base branch, Linear workspace and agent coordination, your GitHub and Linear sign-ins, and the changelog.
 

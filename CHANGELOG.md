@@ -2,6 +2,17 @@
 
 What changed in each Overseer release, newest first. Settings › Help & Diagnostics › Changelog shows the same.
 
+## 2.17.0 (2026-12-23)
+
+### Added
+
+- **Add existing worktree…** on a project's menu lists a worktree made outside Overseer in the panel. **Remove from Projects** on a worktree's menu takes any worktree off it again, with **Undo**; its files, branch and session stay
+
+### Fixed
+
+- Deleting a worktree, or closing its session, no longer waits for another worktree's creation or deletion whose tab happens to be in that session: the tab moves to the session you land in and goes on
+- The operation log keeps a failed operation's whole message. It used to stop where the terminal wrapped the line
+
 ## 2.16.0 (2026-12-23)
 
 ### Changed

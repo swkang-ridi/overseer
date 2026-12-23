@@ -53,16 +53,22 @@ class LuauTests(unittest.TestCase):
                    if "Unknown global" in line and "'tern'" not in line]
         self.assertEqual(unknown, [])
 
-    def test_managed(self):
+    def run_tests(self, module, **stubs):
         with tempfile.TemporaryDirectory(prefix="overseer-luau-") as temp:
             temp = Path(temp)
-            (temp / "stub.luau").write_text(STUB)
-            (temp / "oplog.luau").write_text(OPLOG)
-            (temp / "managed.luau").write_text(
-                'local tern = require("./stub").tern\n' + (ROOT / "managed.luau").read_text())
-            shutil.copy(ROOT / "tests" / "managed.test.luau", temp)
-            result = run("luau", "managed.test.luau", cwd=temp)
+            for name, source in {"stub": STUB, **stubs}.items():
+                (temp / f"{name}.luau").write_text(source)
+            (temp / f"{module}.luau").write_text(
+                'local tern = require("./stub").tern\n' + (ROOT / f"{module}.luau").read_text())
+            shutil.copy(ROOT / "tests" / f"{module}.test.luau", temp)
+            result = run("luau", f"{module}.test.luau", cwd=temp)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_managed(self):
+        self.run_tests("managed", oplog=OPLOG)
+
+    def test_oplog(self):
+        self.run_tests("oplog")
 
 
 if __name__ == "__main__":

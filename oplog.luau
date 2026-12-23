@@ -70,15 +70,40 @@ function M.readPane(cx, pane, lines, scrollback)
 	return nil
 end
 
+-- The message starting at line `at`, with the lines after it up to a blank or
+-- another mark: a terminal wraps a long message, and a tool may explain itself
+-- on the next line.
+local DETAIL_LINES, DETAIL_CHARS = 5, 400
+local MARKS = { "▲", "✗", "◎", "○", "✓", "↳" }
+local function message(lines, at)
+	local parts = {}
+	local function marked(line)
+		for _, mark in MARKS do
+			if string.sub(line, 1, #mark) == mark then return true end
+		end
+		return false
+	end
+	for index = at, math.min(at + DETAIL_LINES - 1, #lines) do
+		local line = string.match(lines[index], "^%s*(.-)%s*$")
+		if line == "" or (index > at and marked(line)) then break end
+		table.insert(parts, line)
+	end
+	local text = table.concat(parts, " ")
+	local cut = utf8.offset(text, DETAIL_CHARS)
+	return if cut and cut <= #text then string.sub(text, 1, cut - 1) .. "…" else text
+end
+
 -- Lines of a run's output that look like trouble: Worktrunk's ▲ and ✗ marks,
 -- and "warn:", "warning:" or "error:" labels. Worktrunk echoes each hook's
 -- command indented under its "◎ Running" or "○" line; that echo is the
 -- command's text, not its output, so it never counts. Neither does the ▲
 -- header of a hook approval prompt: it asks, it doesn't report trouble.
+-- Also returns the first of them in full, an error before a warning.
 function M.warnings(lines)
 	local found = {}
+	local firstWarning, firstError = nil, nil
 	local echo = false
-	for _, raw in lines do
+	for index, raw in lines do
 		local line = string.gsub(raw, "%s+$", "")
 		if string.find(line, "^◎ ") or string.find(line, "^○ ") then
 			echo = true
@@ -88,13 +113,16 @@ function M.warnings(lines)
 			echo = false
 			local lower = string.lower(line)
 			local approval = string.find(line, "^%s*▲") ~= nil and string.find(line, "needs approval", 1, true) ~= nil
-			if not approval and (string.find(line, "^%s*▲") or string.find(line, "^%s*✗")
-				or string.find(lower, "%f[%w]warn%a*%s*:") or string.find(lower, "%f[%w]error%s*:")) then
+			local failed = string.find(line, "^%s*✗") or string.find(lower, "%f[%w]error%s*:")
+			if not approval and (failed or string.find(line, "^%s*▲") or string.find(lower, "%f[%w]warn%a*%s*:")) then
 				table.insert(found, (string.gsub(line, "^%s+", "")))
+				firstWarning = firstWarning or index
+				if failed then firstError = firstError or index end
 			end
 		end
 	end
-	return found
+	local first = firstError or firstWarning
+	return found, if first then message(lines, first) else nil
 end
 
 -- What a creation is doing, from the last lines of its terminal: its newest

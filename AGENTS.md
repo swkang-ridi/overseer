@@ -57,7 +57,7 @@ When debugging an overrun, read the log: `exceeded its budget; paused … hook="
 | `oplog.luau` | The operation log (`ops.log`), reading an operation's terminal, and spotting a creation's step, questions and warnings in it. |
 | `settings.luau` | The Settings tab (block `overseer.settings`, opened in a tab by the header's cog or **Overseer Settings** in the palette): General (Ice Box, Delete merged branches, Pull request number), each project's base branch, Linear workspace and agent coordination, Integrations (whether `gh` and `linear` are installed and signed in, with Install and Connect), and Help & Diagnostics (the guide, the changelog read from `CHANGELOG.md`, the operation log, and diagnostics to copy). It runs in Tern's daemon, whose processes get the Dock's minimal PATH, so it finds CLIs with `wt.find_executable` like the panel does. Tern keeps a block's scroll position between pages, so `openPage` draws the log and changelog short first, which brings them back to the top, and fills them in 30 ms later. |
 | `prefs.luau` | Settings shared by both halves: kv `settings` (defaults filled in, wrong types ignored), `settings-rev` (bumped on every change made from Settings; the window's tick watches it to refresh and redraw), and `SETUP`, the Install and Connect commands the window runs in a terminal for the Settings tab (kv `setup-request`). |
-| `managed.luau` | Which worktrees the panel lists (`select`): the ones Overseer created, noted by `finish` when a creation job ends, and sub-worktrees linked under them. |
+| `managed.luau` | Which worktrees the panel lists (`select`): the ones Overseer created, noted by `finish` when a creation job ends, sub-worktrees linked under them, and the ones you added or took out (`show`). |
 | `windows.luau` | Sharing between Tern windows, each running its own Overseer: every window's running agents (kv `agent-panes`; `publish`, `others`), and which window starts a brief (`briefElsewhere`). |
 | `awake.luau` | Keeps the Mac awake with `/usr/bin/caffeinate -i -s -w $PPID` (idle sleep and lid-closed sleep while plugged in, tied to Tern's PID) across modes **Off**, **While agents work** (`auto`), and **On**, with exponential retry backoff on unexpected exit. |
 | `tests/test_worktree_operation.py`, `tests/test_subworktree.py` | Real Git/Worktrunk tests for the helper and the sub-worktree script. |
@@ -72,7 +72,7 @@ Tern's plugin KV (`~/Library/Application Support/Tern/plugin-data/overseer/kv.js
 | `worktree-names` | `{[projectId]: {[path]: name}}` | Display names. Removed when Overseer deletes the worktree, or when a refresh finds it gone. |
 | `sessions` | `{[path]: {id, host, project}}` | Worktree → Tern session binding. A refresh drops bindings of gone worktrees whose session is closed. |
 | `icebox` | `{[projectId]: {[path]: true}}` | Parked worktrees. `show-icebox` is the header toggle. |
-| `created-worktrees` | `{[projectId]: {paths = {[path]: true}, pending = {[branch]: succeeded}, imported}}` | The worktrees the panel lists (see `managed.luau`). `pending` holds finished creations until a listing gives their path; `imported` says creations from before this record were read from `ops.log`. |
+| `created-worktrees` | `{[projectId]: {paths = {[path]: true}, pending = {[branch]: succeeded}, hidden = {[path]: true}, imported}}` | The worktrees the panel lists (see `managed.luau`). `pending` holds finished creations until a listing gives their path; `hidden` holds what you removed from the panel; `imported` says creations from before this record were read from `ops.log`. |
 | `jobs` | `{[id]: {kind = "create" \| "remove", project, receipt, pane, …}}` | Running creations and deletions; creations also carry `branch`, `displayName?`, `parent?` (the branch a sub-worktree goes under), `source?` (`"branch"` or `"pr"`; none for a new branch), `track?` (the remote branch an existing branch's local one is made from), `pr?` (the pull request's number) and `agentPrompt?`. Persisted so a plugin reload doesn't lose them. |
 | `panel-open`, `panel-share` | `boolean`, `number` | Whether you want the Projects panel shown (the shortcut sets it), and its width as a share of the tab. |
 | `agents-finished` | `{[paneId]: "done" \| "failed"}` | Agent turns that ended while their tab wasn't shown. Cleared when the tab is shown, the agent starts again, or the pane closes. |
@@ -189,17 +189,19 @@ A tab you named keeps that name in its row, unless it is split; then each row ha
 | **Create sub-worktree…** | The New worktree page for a worktree nested under this one: a new branch from the project's base branch, an existing branch, or a pull request. Not on the primary checkout or on a sub-worktree |
 | **Add to Ice Box** | Parks the worktree at the bottom; 🧊 in the header shows or hides parked ones |
 | **Move under…** · **Make top-level** | Makes it a [sub-worktree](#sub-worktrees) of another, or undoes that |
-| **Close session** | Stops its programs and closes its tabs at once; the files stay |
+| **Remove from Projects** | Takes it off the panel; the worktree, its branch and its session stay. **Undo** on its notification, or **Add existing worktree…**, lists it again |
+| **Close session** | Stops its programs and closes its tabs at once; the files stay. A creation or deletion running in one of its tabs moves to the session you land in |
 | **Delete worktree** | Removes a clean worktree at once. With uncommitted or untracked changes it first lists them, like `git status --short`, and asks you to **Force delete**. Branches are kept unless **Delete merged branches** is on in Settings, and then only a branch Worktrunk finds merged goes; the session closes once the directory is gone. A worktree with sub-worktrees asks whether they go too. |
 
 | On a project | |
 |---|---|
+| **Add existing worktree…** | Lists a worktree made outside Overseer, picked from the ones the panel doesn't show |
 | **Project settings…** | Opens Settings: the project's base branch (where new worktrees start from), Linear workspace (where ticket links point) and agent coordination |
 | **Remove project…** | Stops showing it. The repository, worktrees and sessions stay, and adding it again brings back its names and Ice Box. **Undo** on its notification puts it back right away. |
 
 On an agent's row, **Make overseer session** picks which of a worktree's agents gets Overseer's messages.
 
-The panel lists the worktrees you create with **+**, **Create sub-worktree…** or a ticket, and the sub-worktrees agents make under them. The primary checkout and worktrees made outside Overseer aren't listed, and Overseer leaves them alone. On its first run with this rule, Overseer finds the worktrees it created earlier in its operation log.
+The panel lists the worktrees you create with **+**, **Create sub-worktree…** or a ticket, and the sub-worktrees agents make under them. The primary checkout and worktrees made outside Overseer aren't listed, and Overseer leaves them alone, until you pick one with **Add existing worktree…** on the project's menu. On its first run with this rule, Overseer finds the worktrees it created earlier in its operation log.
 
 A worktree removed outside Overseer (`wt remove`, `wt merge`, `git worktree remove`) shows as **Worktree gone** while its session is still open, so you can read what its agent last said. Its menu offers only **Close session**.
 
