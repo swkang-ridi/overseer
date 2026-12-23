@@ -763,6 +763,8 @@ local function sizeTo(cx, tab, pane, want)
 	end
 end
 
+local Companion = require("./companion")
+
 -- Moves the slot into `tab`, left of everything, unless it is already there.
 -- `fresh`: it was just opened, so the width it has is Tern's, not one you left it at.
 local function pin(cx, tab, fresh)
@@ -784,6 +786,7 @@ local function pin(cx, tab, fresh)
 			tern.kv.set("panel-share", share)
 		end
 	end
+	local companion = if from and from ~= tab then Companion.under(cx, from, pane) else nil
 	if from ~= tab then
 		if from then
 			cx.layout:move_to_tab(pane, tab, { focus = false })
@@ -793,6 +796,7 @@ local function pin(cx, tab, fresh)
 	end
 	cx.layout:move(pane, target, "left", { focus = false })
 	sizeTo(cx, tab, pane, share)
+	if companion then Companion.dock(cx, tab, pane, companion) end
 	panelTab = tab
 end
 
