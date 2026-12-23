@@ -69,6 +69,29 @@ class WorktreeOperationTests(unittest.TestCase):
             self.root / "completion.status", check=False,
         )
 
+    def test_project_path_applies_only_to_new_overseer_checkouts(self):
+        old = self.operation("create", "markdown", "master")
+        self.assertEqual(old.returncode, 0, old.stdout + old.stderr)
+        old_path = self.root / "created-markdown"
+        new_root = self.root / "overseer worktrees"
+        self.git("config", "--local", "overseer.worktree-path", str(new_root / "{{ branch | sanitize }}"))
+
+        created = self.operation("create", "new-topic", "master")
+        self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
+        self.git("branch", "existing-topic")
+        switched = self.operation("switch", "existing-topic", "")
+        self.assertEqual(switched.returncode, 0, switched.stdout + switched.stderr)
+        self.run_command(WT, "switch", "--create", "outside", "--no-cd", "--base", "master")
+
+        for path, branch in (
+            (old_path, "markdown"),
+            (new_root / "new-topic", "new-topic"),
+            (new_root / "existing-topic", "existing-topic"),
+            (self.root / "created-outside", "outside"),
+        ):
+            self.assertEqual(self.git("rev-parse", "--show-toplevel", cwd=path), str(path))
+            self.assertEqual(self.git("branch", "--show-current", cwd=path), branch)
+
     def hook(self, command):
         (self.repo / ".config").mkdir()
         (self.repo / ".config" / "wt.toml").write_text(

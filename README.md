@@ -4,8 +4,7 @@
 
 **Mission control for parallel agent work.**
 
-[![Release](https://img.shields.io/github/v/release/mmnavarr/overseer?label=release)](https://github.com/mmnavarr/overseer/releases/latest)
-[![License: MIT](https://img.shields.io/github/license/mmnavarr/overseer)](LICENSE)
+[![License: MIT](https://img.shields.io/github/license/swkang-ridi/overseer)](LICENSE)
 ![macOS](https://img.shields.io/badge/platform-macOS-lightgrey)
 [![Tern 0.9.15+](https://img.shields.io/badge/Tern-0.9.15%2B-blue)](https://docs.stencil.so/tern/)
 
@@ -17,6 +16,8 @@ Click a row and you're in that branch's own workspace.
 </div>
 
 ---
+
+This is a fork of [mmnavarr/overseer](https://github.com/mmnavarr/overseer). Its panel lists only the worktrees Overseer created, and it installs and updates from this repository.
 
 Running five agents on five branches means five checkouts, a pile of terminals, and losing track of which agent is stuck waiting for you. Overseer is a [Tern](https://docs.stencil.so/tern/) plugin that keeps them all in one panel.
 
@@ -43,7 +44,7 @@ Claude Code, Codex, Gemini, Aider and others get the panel, their status and Ove
 Run this in any terminal:
 
 ```sh
-tern plugin install github.com/mmnavarr/overseer
+tern plugin install github.com/swkang-ridi/overseer
 ```
 
 That's it. Tern downloads Overseer into its own plugins folder and loads it; no clone, no build. Press <kbd>⌘</kbd><kbd>⌥</kbd><kbd>⇧</kbd><kbd>P</kbd> to open Projects.
@@ -56,14 +57,14 @@ That's it. Tern downloads Overseer into its own plugins folder and loads it; no 
 | [Linear CLI](https://github.com/schpet/linear-cli) (`linear`), signed in | Ticket links |
 | [omp](https://omp.sh) | Ticket agents, Visualize PR, sub-worktrees made by agents, agents messaging each other (Overseer sets up its omp side itself) |
 
-**Update** with the **Update** button that appears beside the cog in the Projects header when a newer version is out, or with `tern plugin install github.com/mmnavarr/overseer --force`. **Uninstall** with `tern plugin remove overseer` (and `omp plugin uninstall overseer-omp` if you use omp).
+**Update** with the **Update** button that appears beside the cog in the Projects header when a newer version is out, or with `tern plugin install github.com/swkang-ridi/overseer --force`. **Uninstall** with `tern plugin remove overseer` (and `omp plugin uninstall overseer-omp` if you use omp).
 
 ## Use it
 
 1. **Show Projects** with <kbd>⌘</kbd><kbd>⌥</kbd><kbd>⇧</kbd><kbd>P</kbd>.
 2. **Add a repo** with **+** in the panel's header.
 3. **Open a worktree** by clicking its row.
-4. **Start a new one** with **+** next to a project: on a new branch, a branch that already exists (yours, or a teammate's on the remote), or an open pull request.
+4. **Start a new one** with **+** next to a project: on a new branch, a branch that already exists (yours, or a teammate's on the remote), or an open pull request. The panel lists these and the sub-worktrees agents make under them, not worktrees made outside Overseer.
 5. **Keep your Mac awake** with the coffee button after ↻ in the panel's header: click to toggle **On** / **Off**, or right-click for **While agents work** (uses `caffeinate -i -s`, so lid-closed works while plugged in).
 6. **Right-click** a worktree or project for everything else, and open **Settings** with the cog next to Projects: the Ice Box, whether deleting a worktree also deletes its merged branch, whether rows show their PR number, keeping your Mac awake, each project's base branch, Linear workspace and agent coordination, your GitHub and Linear sign-ins, and the changelog.
 

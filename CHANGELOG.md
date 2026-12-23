@@ -2,6 +2,17 @@
 
 What changed in each Overseer release, newest first. Settings › Help & Diagnostics › Changelog shows the same.
 
+## 2.14.0 (2026-12-23)
+
+### Added
+
+- A repository can keep the worktrees Overseer creates in a directory of their own: set `overseer.worktree-path` in its local Git config to a Worktrunk path template, such as `/path/to/worktrees/{{ branch | sanitize }}`. Worktrees made outside Overseer still follow Worktrunk's setting
+
+### Changed
+
+- The Projects panel lists only the worktrees Overseer created and the sub-worktrees agents made under them. The primary checkout and worktrees made elsewhere no longer show, and Overseer runs no `git status` in them. Worktrees you created with Overseer before this version are found in its operation log
+- **Update** installs from this fork, `github.com/swkang-ridi/overseer`, instead of `github.com/mmnavarr/overseer`
+
 ## 2.13.0 (2026-12-23)
 
 ### Changed

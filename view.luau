@@ -626,7 +626,7 @@ local function projectNode(model, project)
 		end
 		if not project.loading and not project.error and #(project.worktrees or {}) == 0 and project.hiddenIced == 0 then
 			table.insert(children, ui.node("empty", {
-				key = "empty", variant = "inline", icon = "branch", text = "No worktrees found",
+				key = "empty", variant = "inline", icon = "branch", text = "No worktrees created in Overseer",
 			}, {
 				button("refresh", "Refresh", "refresh", { variant = "quiet", size = "sm" }),
 			}))
@@ -718,7 +718,7 @@ function View.render(model)
 	if #model.projects == 0 then
 		table.insert(children, ui.node("empty", {
 			key = "empty", icon = "folder-plus", title = "Your repositories, in one place.",
-			text = "Add a project to see every worktree and its Tern tabs. Existing worktrees stay as they are.",
+			text = "Add a project to create worktrees and see their Tern tabs. Worktrees made elsewhere stay as they are and aren't listed.",
 		}, {
 			button("add", "Add your first project", "add", { variant = "primary", icon = "folder-plus" }),
 		}))

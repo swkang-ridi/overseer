@@ -130,6 +130,18 @@ switch_pull_request() {
     "$wt" -C "$repo" switch --no-cd "pr:$target"
 }
 
+# Where new worktrees go, for this repository and Overseer only: other `wt`
+# runs keep Worktrunk's own setting. Git exits 1 when the key isn't set.
+case "$mode" in
+    create|switch|pull-request)
+        if worktree_path=$(git -C "$repo" config --local --get overseer.worktree-path); then
+            export WORKTRUNK_WORKTREE_PATH="$worktree_path"
+        elif [ "$?" -ne 1 ]; then
+            exit 1
+        fi
+        ;;
+esac
+
 # No pipeline, substitution, redirection, backgrounding, --yes or --no-hooks:
 # project/user hooks see the original terminal and retain approval prompts.
 case "$mode" in

@@ -13,7 +13,7 @@ Work in a checkout linked into Tern, not the installed copy:
 
 ```sh
 tern plugin remove overseer   # if you installed it with `tern plugin install`
-git clone https://github.com/mmnavarr/overseer.git && cd overseer
+git clone https://github.com/swkang-ridi/overseer.git && cd overseer
 tern plugin link "$PWD"
 ```
 

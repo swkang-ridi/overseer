@@ -862,9 +862,10 @@ end
 -- that is neither listed nor on disk is gone: its display name and Ice Box
 -- entry are dropped, and so is its session binding unless that session is
 -- still open, in which case the panel flags it (`entry.gone`) for you to close.
-local function reconcileGone(cx, project, entry)
+-- `worktrees` is Git's whole listing, not only the ones the panel shows.
+local function reconcileGone(cx, project, entry, worktrees)
 	local listed = {}
-	for _, worktree in entry.worktrees do listed[worktree.path] = true end
+	for _, worktree in worktrees do listed[worktree.path] = true end
 	local jobs = records("jobs")
 	local function gone(path)
 		return not listed[path] and not removing(path, jobs) and not tern.fs.exists(path)
@@ -927,7 +928,8 @@ local function refresh(cx, done, periodic)
 	lastRefresh = tern.now()
 	inferLinear()
 	local pending = 0
-	for _, project in projects() do
+	local registered = projects()
+	for _, project in registered do
 		local entry = cache[project.id]
 		if not entry then
 			entry = { worktrees = {}, since = tern.now() }
@@ -944,19 +946,20 @@ local function refresh(cx, done, periodic)
 				track(project, entry, "Worktree listing", worktrees ~= nil, err)
 				if worktrees then
 					if entry.cancelStatusScan then entry.cancelStatusScan() end
+					local visible = require("./managed").select(project, registered, worktrees, entry.parents or {})
 					local previous, oldByPath = {}, {}
 					for _, tree in entry.worktrees do
 						previous[tree.path], oldByPath[tree.path] = tree.head, tree
 					end
-					for _, tree in worktrees do
+					for _, tree in visible do
 						local old = oldByPath[tree.path]
 						if old and not tree.prunable and old.head == tree.head and old.branch == tree.branch then
 							tree.changes, tree.dirty, tree.conflicts = old.changes, old.dirty, old.conflicts
 							tree.status_unknown = old.status_unknown
 						end
 					end
-					entry.worktrees, entry.listedAt = worktrees, tern.now()
-					entry.cancelStatusScan = wt.scan_status(worktrees, function(statusCx)
+					entry.worktrees, entry.listedAt = visible, tern.now()
+					entry.cancelStatusScan = wt.scan_status(visible, function(statusCx)
 						entry.cancelStatusScan = nil
 						entry.listMs = tern.now() - started
 						if statusCx then redraw(statusCx) end
@@ -967,7 +970,7 @@ local function refresh(cx, done, periodic)
 						entry.staleSince = nil
 					end
 					if nextCx then
-						reconcileGone(nextCx, project, entry)
+						reconcileGone(nextCx, project, entry, worktrees)
 						railsAfterListing(nextCx, project, entry, previous)
 					end
 				end
@@ -2768,6 +2771,8 @@ local function checkJobs(cx)
 		if status ~= nil then finished[id] = { job = job, status = status } end
 	end
 	if next(finished) == nil then return end
+	-- Before the jobs go: a creation the panel never heard of stays hidden.
+	require("./managed").finish(finished)
 	-- Off the books before the receipts go: a callback cut short in between
 	-- leaves a stray receipt, never a job without one (which reads as failed).
 	for id in finished do jobs[id] = nil end
@@ -3012,16 +3017,15 @@ local function openBranch(cx, value)
 	local branch, id = string.match(value or "", "^([^:]+):(.+)$")
 	local project = id and projectById(id)
 	if not project then report(cx, "Project not found. Refresh Projects."); return end
-	for _, tree in (cache[project.id] and cache[project.id].worktrees or {}) do
-		if tree.branch == branch and not tree.is_main then openWorktree(cx, tree.path); return end
-	end
-	wt.list(project, function(trees, err, nextCx)
-		if not nextCx then return end
-		if not trees then report(nextCx, err, "Worktree not opened"); return end
-		for _, tree in trees do
-			if tree.branch == branch and not tree.is_main then openWorktree(nextCx, tree.path); return end
+	local function openListed(nextCx)
+		for _, tree in (cache[project.id] and cache[project.id].worktrees or {}) do
+			if tree.branch == branch then openWorktree(nextCx, tree.path); return true end
 		end
-		report(nextCx, "No worktree for " .. branch .. ".", "Worktree not opened")
+		return false
+	end
+	if openListed(cx) then return end
+	refresh(cx, function(nextCx)
+		if not openListed(nextCx) then report(nextCx, "No worktree for " .. branch .. ".", "Worktree not opened") end
 	end)
 end
 

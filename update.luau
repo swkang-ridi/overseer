@@ -8,8 +8,8 @@ local budget = require("./budget")
 
 local M = {}
 
-M.SOURCE = "github.com/mmnavarr/overseer"
-local MANIFEST_URL = "https://raw.githubusercontent.com/mmnavarr/overseer/main/plugin.toml"
+M.SOURCE = "github.com/swkang-ridi/overseer"
+local MANIFEST_URL = "https://raw.githubusercontent.com/swkang-ridi/overseer/main/plugin.toml"
 local CHECK_EVERY_S = 60 * 60
 -- After a failed check (offline, say), and the least gap ↻ leaves between checks.
 local RETRY_S = 5 * 60
