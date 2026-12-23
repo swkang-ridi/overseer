@@ -2,6 +2,16 @@
 
 What changed in each Overseer release, newest first. Settings › Help & Diagnostics › Changelog shows the same.
 
+## 2.22.0 (2026-12-23)
+
+### Added
+
+- **Clean up merged worktrees…** on a project's menu finds the worktrees whose work is done, wherever they were made: their pull request is merged with all of their commits, and they have no uncommitted or untracked files, open session or running program. It lists them by folder with their size, marks those with an ignored `.env` file, and deletes the ones you tick
+
+### Changed
+
+- A new worktree's first statuses are fast: Overseer runs `git status` in it once, which saves what later ones need
+
 ## 2.21.0 (2026-12-23)
 
 ### Changed

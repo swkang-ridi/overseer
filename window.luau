@@ -1294,7 +1294,7 @@ local function beginRemoval(cx, request)
 		jobs[jobId] = {
 			kind = "remove", project = project.id, path = worktree.path, branch = worktree.branch,
 			label = request.label, receipt = receipt, pane = terminal, started = os.time(),
-			session = target,
+			session = target, quiet = request.quiet,
 		}
 		tern.kv.set("jobs", jobs)
 		watchJob(jobId, jobs[jobId])
@@ -1305,7 +1305,7 @@ local function beginRemoval(cx, request)
 			path = worktree.path, detail = if #detail > 0 then table.concat(detail, ", ") else nil })
 		removalChecks[request.path] = nil
 		if confirmation == request then confirmation = nil end
-		nextCx:toast("info", "Deleting worktree", notificationLabel(request.label))
+		if not request.quiet then nextCx:toast("info", "Deleting worktree", notificationLabel(request.label)) end
 		redraw(nextCx)
 	end
 	wt.validate_removal(project, request.worktree, function(worktree, err, nextCx)
@@ -1318,9 +1318,9 @@ local function beginRemoval(cx, request)
 			-- Clean: the helper still refuses if that changes before it runs.
 			if changes.total == 0 then launch(changesCx, worktree, false); return end
 			removalChecks[request.path] = nil
-			-- A sub-worktree deleted along with its parent never loses work: keep it.
+			-- One deleted along with others never loses work: keep it.
 			if request.keepIfDirty then
-				changesCx:toast("info", "Kept sub-worktree", notificationLabel(request.label) .. " has uncommitted changes")
+				changesCx:toast("info", "Kept worktree", notificationLabel(request.label) .. " has uncommitted changes")
 				redraw(changesCx)
 				return
 			end
@@ -1357,6 +1357,13 @@ local function deleteFamily(cx, request, all)
 	})
 end
 
+local Cleanup = require("./cleanup")
+Cleanup.init({
+	confirm = function(request) confirmation = request end, confirming = function() return confirmation end,
+	busy = function(path) return removing(path) or removalChecks[path] ~= nil end,
+	beginRemoval = beginRemoval, redraw = redraw, report = report, token = token,
+})
+
 local function confirmWorktreeAction(cx, id, all)
 	local request = confirmation
 	if not request or request.id ~= id or request.checking then return end
@@ -1368,6 +1375,7 @@ local function confirmWorktreeAction(cx, id, all)
 		return
 	end
 	if request.kind == "delete-family" then deleteFamily(cx, request, all == true); return end
+	if request.kind == "cleanup" then Cleanup.start(cx, request); return end
 	request.checking = true
 	beginRemoval(cx, request)
 end
@@ -1803,7 +1811,7 @@ local function jobFinished(cx, job, status)
 			local closed, closeError = true, nil
 			if job.session then closed, closeError = closeManagedSession(cx, job.path, job.session) end
 			if closed then
-				cx:toast("info", "Worktree deleted", notificationLabel(job.label))
+				if not job.quiet then cx:toast("info", "Worktree deleted", notificationLabel(job.label)) end
 			else
 				tern.log.warn("Worktree deleted, but its session was left open: " .. tostring(closeError))
 				notify(cx, "error", "Worktree deleted", "Session still open",
@@ -1818,6 +1826,7 @@ local function jobFinished(cx, job, status)
 		-- Applied on failure too: a partially created worktree keeps its label.
 		applyCreated(job)
 		if status == 0 then
+			if project then wt.prime(project, job.branch) end
 			-- A ticket worktree opens on its own, with its agent (startTicketAgent).
 			local open = if job.agentPrompt then nil else {
 				label = "Open", action = "open-branch=" .. job.branch .. ":" .. job.project,
@@ -2123,6 +2132,9 @@ local function canvasAction(ev, cx)
 	elseif ev.act == "add-worktree" then
 		-- From a project's menu, or the button of an empty project (`value` is its id).
 		addExisting(cx, view.projectId(ev.node) or ev.value)
+	elseif ev.act == "cleanup" then Cleanup.open(cx, view.projectId(ev.node))
+	elseif ev.act == "cleanup-pick" then Cleanup.pick(cx, ev.value)
+	elseif ev.act == "cleanup-folder" then Cleanup.pickFolder(cx, ev.value)
 	elseif ev.act == "remove-worktree" then leaveOut(cx, view.worktreePath(ev.node))
 	elseif ev.act == "show-worktree" then undoLeaveOut(cx, ev.value)
 	elseif ev.act == "move-under" then moveUnder(cx, view.worktreePath(ev.node))
@@ -2187,6 +2199,7 @@ local CANVAS_ACTIONS = {}
 for _, act in {
 	"settings", "add", "refresh", "collapse", "create", "open-worktree", "link", "icebox-add", "icebox-remove",
 	"toggle-icebox", "remove-project", "visualize", "rename", "add-worktree", "remove-worktree", "show-worktree",
+	"cleanup", "cleanup-pick", "cleanup-folder",
 	"close-session", "delete-worktree", "confirm", "confirm-all", "cancel", "tab", "fold", "move-under", "make-top-level",
 	"make-lead", "create-child", "coordination-on", "coordination-off", "open-branch", "restore-project",
 	"toggle-awake", "awake-on", "awake-auto", "awake-off",
@@ -2316,6 +2329,7 @@ tick = function(cx)
 	end
 	if tern.kv.get("setup-request") ~= nil then separately("setup", runSetup) end
 	separately("job check", checkJobs)
+	if Cleanup.running() then separately("clean up", Cleanup.pump) end
 	separately("creation progress", trackCreations)
 	-- In case an agent_state event was missed (see listAgents).
 	if Agents.due() then

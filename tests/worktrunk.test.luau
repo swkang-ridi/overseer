@@ -34,4 +34,15 @@ same(links.parents, { ["fix/a.b"] = "feature/task" })
 same(links.leads, { ["feature/task"] = "42" })
 same(Worktrunk.parse_links("").parents, {})
 
+-- Only a branch whose pull requests are all done, one of them merged.
+local merged = Worktrunk.parse_merged({
+	b1 = { nodes = { { number = 9, state = "MERGED", headRefOid = "c2" }, { number = 4, state = "MERGED", headRefOid = "c1" } } },
+	b2 = { nodes = { { number = 8, state = "OPEN", headRefOid = "c3" }, { number = 3, state = "MERGED", headRefOid = "c1" } } },
+	b3 = { nodes = { { number = 7, state = "CLOSED", headRefOid = "c4" } } },
+	b4 = { nodes = {} },
+}, { "done", "reopened", "abandoned", "no-pr" })
+assert(merged.done.number == 9 and table.concat(merged.done.heads, " ") == "c2 c1", "a merged branch")
+merged.done = nil
+assert(next(merged) == nil, "only merged branches")
+
 print("worktrunk: ok")
