@@ -150,14 +150,14 @@ What the user sees, precisely. README.md summarizes this; when behavior changes,
 
 1. **Show Projects:** <kbd>⌘</kbd><kbd>⌥</kbd><kbd>⇧</kbd><kbd>P</kbd>, or **Show or hide Projects** in the command palette. Press it again while the panel has focus to hide it.
 2. **Add a repo:** **+** in the panel's header opens the folder picker. The cog beside **Projects** opens Settings. The coffee button after **↻** toggles **Keep Mac awake** (**On** / **Off** on click, or **On** / **While agents work** / **Off** on right-click; works while focused on remote Tern sessions too).
-3. **Open a worktree:** click its row. Its session opens, and the panel comes with it.
+3. **Open a worktree:** click anywhere on its card. Its session opens, and the panel comes with it.
 4. **New worktree:** **+** next to a project opens the New worktree page in a tab of its own. Pick where it starts, type, and if you like add a display name; **Create worktree** (or ↵) takes you back where you were. The row appears straight away as **Creating** and becomes a normal row when setup is done. **Cancel** or Esc closes the page.
    - **New branch** (the default) makes a branch from the project's base branch. It refuses a name that's already a branch here or on a remote.
    - **Existing branch** lists your branches without a worktree and remote branches you don't have locally, newest first; type to filter, ↑↓ to pick. A remote branch gets a local branch tracking it. Overseer doesn't fetch, so fetch a newly pushed branch first.
    - **Pull request** lists the repository's open pull requests (with the GitHub CLI); type a number, title, branch or author, or paste the PR's link. Worktrunk fetches its branch, a fork's too, so you can review it, run it, and push to it.
 5. **Everything else is a right-click away** (see [the menus](#the-menus)).
 
-The panel stays on the left of whichever tab you're looking at, across every session, and keeps the width you give it. Each project is a local Git repository, each worktree Overseer created is a row, and its open panes are listed under it, one row each, so both sides of a split show. Click a pane's row to jump to it; hover a worktree row for its branch, path, uncommitted changes and PR.
+The panel stays on the left of whichever tab you're looking at, across every session, and keeps the width you give it. Each project is a local Git repository, each worktree Overseer created is a row, and its open panes are listed under it, one row each, so both sides of a split show. In the worktree you're in, click a pane's row to jump to it; in any other, its rows open the worktree; hover a worktree row for its branch, path, uncommitted changes and PR.
 
 | You see | It means |
 |---|---|

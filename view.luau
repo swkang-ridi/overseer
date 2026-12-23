@@ -265,7 +265,10 @@ local function shortTabName(name)
 	return short
 end
 
-local function appendTabs(children, tabs)
+-- Only the worktree you're in offers its panes one by one. In any other, a
+-- pane's row does what the worktree's own row does (`click`), so a click
+-- anywhere on its card opens the worktree.
+local function appendTabs(children, tabs, active, click)
 	for _, tab in ipairs(tabs or {}) do
 		local agent = AGENT_STATUS[tab.agent]
 		local tabChildren = {
@@ -288,9 +291,10 @@ local function appendTabs(children, tabs)
 		end
 		table.insert(children, ui.node("row", {
 			key = "tab" .. string.format("%d", tab.pane), role = "overseer.tabRow",
-			title = if tab.pane then "Focus " .. tab.name else "This tab has no focusable pane",
+			mark = if active then nil else "whole",
+			title = if not active then tab.name elseif tab.pane then "Focus " .. tab.name else "This tab has no focusable pane",
 			actions = {
-				click = if tab.pane then "tab=" .. tostring(tab.pane) else nil,
+				click = if not active then click elseif tab.pane then "tab=" .. tostring(tab.pane) else nil,
 				menu = if tab.canLead then { { id = "make-lead", label = "Make overseer session", icon = "eye" } } else nil,
 			},
 		}, tabChildren))
@@ -318,7 +322,7 @@ local function goneNode(worktree, activePath)
 		text("subtitle", basename(worktree.path), "overseer.worktreeSubtitle"),
 	})
 	local children = { summary }
-	appendTabs(children, worktree.tabs)
+	appendTabs(children, worktree.tabs, activePath == worktree.path, "open-worktree=" .. worktree.path)
 	return ui.node("col", {
 		key = "w" .. safeKey(worktree.path), role = "overseer.worktree",
 		mark = if activePath == worktree.path then "active" else nil,
@@ -477,6 +481,10 @@ local function worktreeNode(worktree, activePath)
 		else basename(worktree.path)
 	-- A sub-worktree also says when its session last finished a turn.
 	if worktree.checkin and not worktree.creating then subtitle ..= " · checked in " .. worktree.checkin end
+	-- While setup runs, the row leads to the setup tab, not into the worktree.
+	local click = if worktree.deleting then nil
+		elseif worktree.creating then "tab=" .. tostring(worktree.creating.pane)
+		else "open-worktree=" .. worktree.path
 	local summary = ui.node("col", {
 		key = "row", role = "overseer.worktreeRow",
 		title = if worktree.creating then creatingTitle(worktree.creating) else details(worktree, branch),
@@ -488,10 +496,7 @@ local function worktreeNode(worktree, activePath)
 				elseif worktree.conflicts then ", merge conflicts" elseif worktree.dirty then ", uncommitted changes" else "")
 			.. (if worktree.iced then ", in the Ice Box" else ""),
 		actions = {
-			-- While setup runs, the row leads to the setup tab, not into the worktree.
-			click = if worktree.deleting then nil
-				elseif worktree.creating then "tab=" .. tostring(worktree.creating.pane)
-				else "open-worktree=" .. worktree.path,
+			click = click,
 			menu = worktreeMenu(worktree),
 		},
 	}, {
@@ -499,7 +504,7 @@ local function worktreeNode(worktree, activePath)
 		text("subtitle", subtitle, "overseer.worktreeSubtitle"),
 	})
 	local children = { summary }
-	appendTabs(children, worktree.tabs)
+	appendTabs(children, worktree.tabs, active, click)
 	return ui.node("col", {
 		key = "w" .. safeKey(worktree.path), role = "overseer.worktree",
 		mark = if active then "active" else nil,

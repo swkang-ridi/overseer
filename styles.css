@@ -146,6 +146,16 @@
   color: var(--t1);
   background: var(--l1);
 }
+/* A pane's row that opens its whole worktree: no highlight of its own (the
+   card has one), and the indent is part of the row, so it's clickable too. */
+.sf-main [data-role='overseer.tabRow'][data-mark='whole'] {
+  margin-left: 0;
+  padding-left: 24px;
+}
+.sf-main [data-role='overseer.tabRow'][data-mark='whole'].sf-act:hover {
+  color: var(--t2);
+  background: none;
+}
 /* Sub-worktrees hang under their parent like a file tree: a line drops from
    the parent's dot (x 18px, y 15px in its group) past its tabs, and a short
    elbow turns into each child, stopping 4px short of its dot, which lines up
