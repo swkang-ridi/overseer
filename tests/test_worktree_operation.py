@@ -207,6 +207,44 @@ class WorktreeOperationTests(unittest.TestCase):
         self.assertFalse(path.exists())
         self.assertEqual(self.git("rev-parse", branch), commit)
 
+    def test_removal_in_a_partial_clone_downloads_nothing(self):
+        # A squash merge whose file changed again: only old file contents could
+        # tell that the branch is merged.
+        def append(name, line):
+            with open(self.repo / name, "a") as file:
+                file.write(line + "\n")
+            self.git("add", name)
+            self.git("commit", "-m", f"{name}: {line}")
+
+        for name in ("one.txt", "two.txt", "other.txt"):
+            append(name, "\n".join(map(str, range(40))))
+        self.git("switch", "-c", "squashed")
+        append("one.txt", "branch")
+        append("two.txt", "branch")
+        self.git("switch", "master")
+        for index in range(3):
+            append("other.txt", f"before {index}")
+        self.git("merge", "--squash", "squashed")
+        self.git("commit", "-m", "squash")
+        append("one.txt", "after")
+        # Served from a plain path: over a quoted one, Git ignores the filter.
+        source = self.root / "source.git"
+        self.git("clone", "--bare", str(self.repo), str(source))
+        self.repo = self.root / "partial"
+        self.git("config", "uploadpack.allowFilter", "true", cwd=source)
+        self.git("config", "uploadpack.allowAnySHA1InWant", "true", cwd=source)
+        self.run_command("git", "clone", "--filter=blob:none", f"file://{source}", self.repo, cwd=self.root)
+        target = self.root / "squashed"
+        self.git("worktree", "add", str(target), "squashed")
+        self.assertIn("?", self.git("rev-list", "--objects", "--all", "--missing=print"))
+        packs = self.repo / ".git" / "objects" / "pack"
+        before = len(list(packs.glob("*.promisor")))
+        result = self.operation("remove-with-branch", target, "squashed")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(target.exists())
+        self.assertEqual(len(list(packs.glob("*.promisor"))), before)
+        self.assertNotEqual(self.git("branch", "--list", "squashed"), "")
+
     def test_forced_removal_with_branch_deletes_merged_branch(self):
         path, branch = self.worktree("merged-branch")
         (path / "untracked.txt").write_text("unsaved work\n")

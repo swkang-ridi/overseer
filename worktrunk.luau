@@ -929,8 +929,9 @@ M.find_executable = find_executable
 local SNAPSHOT_FIELDS = "number,title,body,url,state,baseRefName,baseRefOid,headRefName,headRefOid,author,files"
 
 -- Of the branches' pull requests ({[alias] = {nodes}}, alias "b" .. index):
--- those with one merged and none open, as {[branch] = { number, heads }}.
--- `heads` are the merged ones' last commits; `number` is the newest's.
+-- those with one merged and none open, as {[branch] = { number, heads, into }}.
+-- `heads` are the merged ones' last commits, `into` the branch each went into
+-- ({[head] = branch}); `number` is the newest's.
 function M.parse_merged(repository, branches)
 	local merged = {}
 	for index, branch in branches do
@@ -940,8 +941,9 @@ function M.parse_merged(repository, branches)
 			if pr.state == "OPEN" then
 				open = true
 			elseif pr.state == "MERGED" and type(pr.headRefOid) == "string" then
-				entry = entry or { number = pr.number, heads = {} }
+				entry = entry or { number = pr.number, heads = {}, into = {} }
 				table.insert(entry.heads, pr.headRefOid)
+				entry.into[pr.headRefOid] = pr.baseRefName
 			end
 		end
 		if entry and not open then merged[branch] = entry end
@@ -960,7 +962,7 @@ function M.merged_pull_requests(project, branches, done)
 		for index, branch in branches do
 			table.insert(declarations, "$q" .. index .. ": String!")
 			table.insert(fields, "b" .. index .. ": pullRequests(headRefName: $q" .. index
-				.. ", first: 20, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes { number state headRefOid } }")
+				.. ", first: 20, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes { number state headRefOid baseRefName } }")
 			table.insert(argv, "-f")
 			table.insert(argv, "q" .. index .. "=" .. branch)
 		end
@@ -990,6 +992,41 @@ function M.working_directories(done)
 	end)
 end
 
+-- done(contained, cx): whether one of the commits `heads` contains `commit`.
+local function contained(path, commit, heads, done)
+	local function try(index, cx)
+		local head = heads[index]
+		if head == nil or head == commit then done(head ~= nil, cx); return end
+		git(path, { "merge-base", "--is-ancestor", commit, head }, function(result, _err, next_cx)
+			if result and result.status == 0 then done(true, next_cx) else try(index + 1, next_cx) end
+		end)
+	end
+	try(1, nil)
+end
+
+-- Deletes `branch` when a pull request into the project's base branch merged
+-- with all of its commits, which covers squash merges Git can't recognize.
+-- done(deleted, cx); anything that can't be read keeps the branch.
+function M.delete_merged_branch(project, branch, done)
+	git(project.path, { "rev-parse", "--verify", "--quiet", "refs/heads/" .. branch }, function(tip, _err, cx)
+		if not tip or tip.status ~= 0 then done(false, cx); return end
+		M.merged_pull_requests(project, { branch }, function(merged, _merged_err, merged_cx)
+			local pr, heads = merged and merged[branch], {}
+			local base = string.gsub(project.base, "^origin/", "")
+			for _, head in (if pr then pr.heads else {}) do
+				if pr.into[head] == base then table.insert(heads, head) end
+			end
+			contained(project.path, output_line(tip.stdout), heads, function(all, contained_cx)
+				if not all then done(false, contained_cx or merged_cx); return end
+				-- Refuses a branch that is checked out somewhere.
+				git(project.path, { "branch", "-D", "--", branch }, function(result, _branch_err, next_cx)
+					done(result ~= nil and result.status == 0, next_cx)
+				end)
+			end)
+		end)
+	end)
+end
+
 -- done(finished, env, cx): whether the worktree has no commit that isn't in one
 -- of the merged `heads`, and nothing uncommitted or untracked. `env` says its
 -- ignored files include an .env file, which Git has no copy of. Anything that
@@ -1007,15 +1044,9 @@ function M.finished(tree, heads, done)
 				done(true, env, next_cx)
 			end)
 	end
-	local function contained(index, cx)
-		local head = heads[index]
-		if not head then done(false, false, cx); return end
-		if head == tree.head then clean(cx); return end
-		git(tree.path, { "merge-base", "--is-ancestor", tree.head, head }, function(result, _err, next_cx)
-			if result and result.status == 0 then clean(next_cx) else contained(index + 1, next_cx) end
-		end)
-	end
-	contained(1, nil)
+	contained(tree.path, tree.head, heads, function(all, cx)
+		if all then clean(cx) else done(false, false, cx) end
+	end)
 end
 
 -- done(kilobytes or nil, cx): what the directory takes on disk.

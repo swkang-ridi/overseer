@@ -1294,7 +1294,7 @@ local function beginRemoval(cx, request)
 		jobs[jobId] = {
 			kind = "remove", project = project.id, path = worktree.path, branch = worktree.branch,
 			label = request.label, receipt = receipt, pane = terminal, started = os.time(),
-			session = target, quiet = request.quiet,
+			session = target, quiet = request.quiet, deleteBranch = deleteBranch,
 		}
 		tern.kv.set("jobs", jobs)
 		watchJob(jobId, jobs[jobId])
@@ -1797,6 +1797,13 @@ local function jobFinished(cx, job, status)
 		warnings = if #warnings > 0 then #warnings else nil, detail = detail,
 	})
 	if job.kind == "remove" then
+		if succeeded and job.deleteBranch and job.branch and project then
+			wt.delete_merged_branch(project, job.branch, function(deleted)
+				if not deleted then return end
+				oplog.write("info", { op = "remove", event = "branch deleted", project = project.name, branch = job.branch,
+					detail = "its pull request is merged" })
+			end)
+		end
 		if succeeded then
 			local names = Store.records("worktree-names")
 			if names[job.project] then
