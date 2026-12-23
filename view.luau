@@ -511,7 +511,82 @@ local function worktreeNode(worktree, activePath)
 	}, children)
 end
 
+-- "1.9 GB", or megabytes below that.
+local function size(kb)
+	if kb >= 1048576 then return string.format("%.1f GB", kb / 1048576) end
+	return string.format("%d MB", math.ceil(kb / 1024))
+end
+
+-- Clean up merged worktrees… (cleanup.luau): the finished worktrees by folder,
+-- each with a box to tick, and one button for the ticked ones.
+local function cleanupNode(request, deleteBranches)
+	local body = { ui.node("text", { key = "name", spans = { ui.span(request.label, "strong") } }) }
+	local cancel = button("cancel", "Cancel", "cancel=" .. request.id, { variant = "quiet", title = "Keep all worktrees" })
+	local buttons = { cancel }
+	if request.scanning then
+		table.insert(body, ui.node("shimmer", { key = "scanning", text = "Looking for finished worktrees…" }))
+	else
+		local rows, folders, picked, total, measured = {}, {}, 0, 0, true
+		for _, item in ipairs(request.items) do
+			local folder = folders[item.folder] or { count = 0, picked = 0 }
+			folders[item.folder] = folder
+			folder.count += 1
+			if item.picked then
+				folder.picked += 1
+				picked += 1
+				total += item.kb or 0
+				measured = measured and item.kb ~= nil
+			end
+		end
+		local function box(on)
+			return ui.el("div", { key = "box", role = if on then "overseer.boxOn" else "overseer.box" })
+		end
+		local shown = nil
+		for index, item in ipairs(request.items) do
+			if item.folder ~= shown then
+				shown = item.folder
+				local folder = folders[shown]
+				table.insert(rows, ui.node("row", {
+					key = "f" .. tostring(index), role = "overseer.cleanupFolder",
+					title = "Select every worktree in " .. shown, actions = { click = "cleanup-folder=" .. shown },
+				}, {
+					box(folder.picked == folder.count),
+					ui.node("text", { key = "name", grow = 1, spans = { ui.span(shown, "path") }, wrap = "none", truncate = "middle" }),
+					ui.node("text", { key = "count", basis = "content", spans = { ui.span(tostring(folder.count), "muted") } }),
+				}))
+			end
+			local cells = {
+				box(item.picked),
+				ui.node("text", { key = "name", grow = 1, spans = { ui.span(item.label) }, wrap = "none", truncate = "end" }),
+			}
+			if item.env then table.insert(cells, badge("env", ".env", "warning")) end
+			table.insert(cells, ui.node("text", {
+				key = "size", basis = "content", spans = { ui.span(if item.kb then size(item.kb) else "…", "muted") },
+			}))
+			table.insert(rows, ui.node("row", {
+				key = "i" .. tostring(index), role = "overseer.cleanupItem",
+				title = item.path .. "\nPR #" .. tostring(item.pr) .. " is merged"
+					.. (if item.env then "\nHas an .env file that Git ignores: deleting loses it" else ""),
+				actions = { click = "cleanup-pick=" .. tostring(index) },
+			}, cells))
+		end
+		table.insert(body, ui.node("text", { key = "lead", spans = { ui.span(
+			"Their pull request is merged, and they have no uncommitted changes, open session or running program.") } }))
+		table.insert(body, ui.node("scroll", { key = "list", role = "overseer.cleanupList", max = { h = "18lines" } }, rows))
+		table.insert(body, ui.node("text", { key = "detail", spans = { ui.span(
+			"Deletes the selected directories with their ignored files. Keeps commits"
+				.. (if deleteBranches then ", and branches that aren't merged." else " and branches."), "muted") } }))
+		table.insert(buttons, button("confirm", if picked == 0 then "Select worktrees"
+			else "Delete " .. tostring(picked) .. (if measured then " · " .. size(total) else ""), "confirm=" .. request.id, {
+			variant = "danger", disabled = picked == 0,
+		}))
+	end
+	table.insert(body, ui.node("row", { key = "buttons", gap = "sm", justify = "end", wrap = true }, buttons))
+	return ui.card("Clean up merged worktrees", body, { key = "confirmation", role = "overseer.confirmation", tone = "accent", icon = "trash" })
+end
+
 local function confirmationNode(request, deleteBranches)
+	if request.kind == "cleanup" then return cleanupNode(request, deleteBranches) end
 	local copy = CONFIRMATIONS[request.kind]
 	local detail = if deleteBranches and copy.detailDeleteBranches then copy.detailDeleteBranches else copy.detail
 	local body = {}
@@ -572,6 +647,7 @@ local function projectNode(model, project)
 	local collapsed = model.collapsed and model.collapsed[project.id]
 	local menu = {
 		{ id = "add-worktree", label = "Add existing worktree…", icon = "folder-plus" },
+		{ id = "cleanup", label = "Clean up merged worktrees…", icon = "trash" },
 		{ id = "settings", label = "Project settings…", icon = "gear" },
 	}
 	if project.coordinationKnown then

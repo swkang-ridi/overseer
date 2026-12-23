@@ -108,6 +108,8 @@ local function parse_git_worktrees(porcelain)
 			record.bare = true
 		elseif field == "prunable" or string.sub(field, 1, 9) == "prunable " then
 			record.prunable = true
+		elseif field == "locked" or string.sub(field, 1, 7) == "locked " then
+			record.locked = true
 		end
 	end
 	return records
@@ -925,6 +927,115 @@ end
 M.find_executable = find_executable
 
 local SNAPSHOT_FIELDS = "number,title,body,url,state,baseRefName,baseRefOid,headRefName,headRefOid,author,files"
+
+-- Of the branches' pull requests ({[alias] = {nodes}}, alias "b" .. index):
+-- those with one merged and none open, as {[branch] = { number, heads }}.
+-- `heads` are the merged ones' last commits; `number` is the newest's.
+function M.parse_merged(repository, branches)
+	local merged = {}
+	for index, branch in branches do
+		local found = repository["b" .. index]
+		local entry, open = nil, false
+		for _, pr in (if type(found) == "table" and type(found.nodes) == "table" then found.nodes else {}) do
+			if pr.state == "OPEN" then
+				open = true
+			elseif pr.state == "MERGED" and type(pr.headRefOid) == "string" then
+				entry = entry or { number = pr.number, heads = {} }
+				table.insert(entry.heads, pr.headRefOid)
+			end
+		end
+		if entry and not open then merged[branch] = entry end
+	end
+	return merged
+end
+
+-- done(parse_merged's result, err, cx), from one GitHub request. Read-only.
+function M.merged_pull_requests(project, branches, done)
+	github_origin(project, function(repo, err, cx, gh)
+		if not repo then done(nil, err, cx); return end
+		if #branches == 0 then done({}, nil, cx); return end
+		local owner, name = string.match(repo, "^([^/]+)/(.+)$")
+		local argv = { gh, "api", "graphql", "-f", "owner=" .. owner, "-f", "name=" .. name }
+		local declarations, fields = { "$owner: String!", "$name: String!" }, {}
+		for index, branch in branches do
+			table.insert(declarations, "$q" .. index .. ": String!")
+			table.insert(fields, "b" .. index .. ": pullRequests(headRefName: $q" .. index
+				.. ", first: 20, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes { number state headRefOid } }")
+			table.insert(argv, "-f")
+			table.insert(argv, "q" .. index .. "=" .. branch)
+		end
+		table.insert(argv, "-f")
+		table.insert(argv, "query=query(" .. table.concat(declarations, ", ")
+			.. ") { repository(owner: $owner, name: $name) { " .. table.concat(fields, " ") .. " } }")
+		run(argv, function(result, run_err, next_cx)
+			if not result then done(nil, run_err, next_cx); return end
+			if result.status ~= 0 then done(nil, command_error("GitHub lookup failed", result), next_cx); return end
+			local ok, value = pcall(tern.json.decode, result.stdout)
+			local repository = ok and type(value) == "table" and type(value.data) == "table" and value.data.repository
+			if type(repository) ~= "table" then done(nil, "GitHub returned an unexpected response", next_cx); return end
+			done(M.parse_merged(repository, branches), nil, next_cx)
+		end)
+	end)
+end
+
+-- done({path, …}, err, cx): the directories this user's programs run in.
+-- lsof exits 1 when it couldn't read some process, with the rest in its output.
+function M.working_directories(done)
+	run({ "/usr/sbin/lsof", "-a", "-d", "cwd", "-Fn" }, function(result, err, cx)
+		if not result then done(nil, err, cx); return end
+		local paths = {}
+		for path in string.gmatch(result.stdout, "\nn(/[^\n]*)") do table.insert(paths, path) end
+		if #paths == 0 then done(nil, "Cannot read which directories are in use.", cx); return end
+		done(paths, nil, cx)
+	end)
+end
+
+-- done(finished, env, cx): whether the worktree has no commit that isn't in one
+-- of the merged `heads`, and nothing uncommitted or untracked. `env` says its
+-- ignored files include an .env file, which Git has no copy of. Anything that
+-- can't be read counts as unfinished.
+function M.finished(tree, heads, done)
+	local function clean(cx)
+		M.spawn({ "git", "--no-optional-locks", "-C", tree.path, "status", "--porcelain=v1", "-z", "--ignored", "--untracked-files=normal" },
+			{ timeout_ms = 60000 }, function(result, next_cx)
+				if not result or result.timed_out or result.status ~= 0 then done(false, false, next_cx or cx); return end
+				local env = false
+				for code, path in string.gmatch(result.stdout, "(..) ([^%z]*)%z") do
+					if code ~= "!!" then done(false, false, next_cx); return end
+					if string.find("/" .. path, "/%.env[^/]*$") then env = true end
+				end
+				done(true, env, next_cx)
+			end)
+	end
+	local function contained(index, cx)
+		local head = heads[index]
+		if not head then done(false, false, cx); return end
+		if head == tree.head then clean(cx); return end
+		git(tree.path, { "merge-base", "--is-ancestor", tree.head, head }, function(result, _err, next_cx)
+			if result and result.status == 0 then clean(next_cx) else contained(index + 1, next_cx) end
+		end)
+	end
+	contained(1, nil)
+end
+
+-- done(kilobytes or nil, cx): what the directory takes on disk.
+function M.disk_usage(path, done)
+	M.spawn({ "/usr/bin/du", "-skx", path }, { timeout_ms = 120000 }, function(result, cx)
+		done(if result and not result.timed_out then tonumber(string.match(result.stdout, "^%d+")) else nil, cx)
+	end)
+end
+
+-- Runs `git status` once in the new worktree of `branch`, letting it save what
+-- it read: until then every status, Overseer's included, reads all files again.
+function M.prime(project, branch)
+	git_worktrees(project.path, function(trees)
+		for _, tree in trees or {} do
+			if tree.branch == branch then
+				M.spawn({ "git", "-C", tree.path, "status", "--porcelain" }, { timeout_ms = 120000 }, function() end)
+			end
+		end
+	end)
+end
 
 -- Reads one pull request's metadata straight from GitHub (so merged PRs whose
 -- branch was deleted still work). Read-only. done(meta with .repo = "owner/name", err, cx)
