@@ -2,6 +2,12 @@
 
 What changed in each Overseer release, newest first. Settings › Help & Diagnostics › Changelog shows the same.
 
+## 2.20.0 (2026-12-23)
+
+### Changed
+
+- Each worktree in the panel sits on a faint card with its panes, so the list is easier to scan. Sub-worktrees share their parent's card
+
 ## 2.19.0 (2026-12-23)
 
 ### Changed
