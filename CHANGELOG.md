@@ -2,6 +2,12 @@
 
 What changed in each Overseer release, newest first. Settings › Help & Diagnostics › Changelog shows the same.
 
+## 2.18.1 (2026-12-23)
+
+### Fixed
+
+- The Usage Panel docked under Projects stays in place when you switch sessions. It used to slide up from the bottom each time, because it joined the shown tab a moment after Projects; now Projects brings it along
+
 ## 2.18.0 (2026-12-23)
 
 ### Changed
