@@ -75,8 +75,9 @@ That's it. Tern downloads Overseer into its own plugins folder and loads it; no 
 
 | You see | It means |
 |---|---|
-| ● green | Session open |
-| ● pulsing green · amber · red | Agent working · setup creating the worktree · deleting it |
+| ● small, grey | Session open |
+| ◔ turning ring | Agent working |
+| ● pulsing amber · red | Setup creating the worktree · deleting it |
 | ? in an amber circle | Agent waiting for you |
 | ✓ in a green · ! in a red circle | Agent finished · failed while you were away |
 | ○ hollow | No session yet |

@@ -2,6 +2,14 @@
 
 What changed in each Overseer release, newest first. Settings › Help & Diagnostics › Changelog shows the same.
 
+## 2.19.0 (2026-12-23)
+
+### Changed
+
+- Working agents stand out. A worktree whose agent is working, and that agent's pane, show a turning ring in the accent colour and a **Working** label; before, it was the green dot of an open session with a faint pulse
+- An open session with nothing going on is a small grey dot, so colour in the list means something is happening
+- A pane whose agent waits for your answer says **Waiting**
+
 ## 2.18.1 (2026-12-23)
 
 ### Fixed

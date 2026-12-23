@@ -102,10 +102,13 @@ local PR_STATES = {
 }
 
 -- How each agent state shows: on the worktree row (a filled mark, or a
--- pulsing dot for working) and on its tab rows (a small dot, plus a label for
--- done and failed; the yellow dot says waiting on its own).
+-- turning ring for working) and on its pane's row (a small dot, or the ring,
+-- and a label).
 local AGENT_STATUS = {
-	waiting = { role = "overseer.statusWaiting", title = "Agent waiting for you", tabRole = "overseer.dotTabWaiting" },
+	waiting = {
+		role = "overseer.statusWaiting", title = "Agent waiting for you",
+		tabRole = "overseer.dotTabWaiting", label = "Waiting", labelTone = "warning",
+	},
 	failed = {
 		role = "overseer.statusFailed", title = "Agent failed",
 		tabRole = "overseer.dotTabFailed", label = "Failed", labelTone = "error",
@@ -114,7 +117,10 @@ local AGENT_STATUS = {
 		role = "overseer.statusDone", title = "Agent finished",
 		tabRole = "overseer.dotTabDone", label = "Done", labelTone = "success",
 	},
-	working = { role = "overseer.dotAgent", title = "Agent working", tabRole = "overseer.dotTabAgent" },
+	working = {
+		role = "overseer.dotAgent", title = "Agent working",
+		tabRole = "overseer.dotTabAgent", label = "Working", labelTone = "accent",
+	},
 }
 
 -- Confirm strips: a destructive one is error-toned with a danger button; a
@@ -266,7 +272,6 @@ local function appendTabs(children, tabs)
 			dot("dot", if agent then agent.tabRole elseif tab.busy then "overseer.dotTabBusy" else "overseer.dotTab"),
 			text("name", shortTabName(tab.name), "overseer.tabName", { grow = 1 }),
 		}
-		-- The dot's colour says working or waiting; a finished turn gets a badge.
 		-- State labels keep their width (`basis = "content"`): a long name truncates instead.
 		if agent and agent.label then
 			table.insert(tabChildren, badge("state", agent.label, agent.labelTone))

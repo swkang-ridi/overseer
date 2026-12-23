@@ -161,8 +161,9 @@ The panel stays on the left of whichever tab you're looking at, across every ses
 
 | You see | It means |
 |---|---|
-| ● green | A session is open |
-| ● pulsing green · amber · red | An agent is working · setup is creating the worktree · it's being deleted |
+| ● small, grey | A session is open, with nothing going on |
+| ◔ turning ring | An agent is working |
+| ● pulsing amber · red | Setup is creating the worktree · it's being deleted |
 | ? in an amber circle | An agent is waiting for your answer |
 | ✓ in a green circle · ! in a red one | An agent finished · failed while you were elsewhere (clears when you open its tab) |
 | ○ hollow | No session yet; click to open one |
@@ -176,6 +177,7 @@ The panel stays on the left of whichever tab you're looking at, across every ses
 | **Worktree gone** | Removed outside Overseer; its session is still open |
 | PR icon · Linear logo | The PR's state · the ticket the branch names (`feat/ENG-123-…`). With **Pull request number** on in Settings, a **PR#1234** label in the PR's state color comes first |
 | 🧊 | Parked in the Ice Box |
+| **Working** · **Waiting** on a pane's row | That pane's agent is working · is waiting for your answer |
 | **Done** · **Failed** on a pane's row | That pane's agent turn ended while you were elsewhere |
 | **Overseer** on a pane's row | The session Overseer's [coordination](#coordination) messages go to (coordination on) |
 
