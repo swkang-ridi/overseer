@@ -2,6 +2,16 @@
 
 What changed in each Overseer release, newest first. Settings › Help & Diagnostics › Changelog shows the same.
 
+## 2.18.0 (2026-12-23)
+
+### Changed
+
+Measured in a repository of 124,000 files:
+
+- Deleting a worktree takes 7 s instead of 23 s: Worktrunk moves the directory to its trash in the Git directory and deletes it in the background at low priority, so its disk space comes back later, once the Mac isn't busy
+- Creating one takes 9 s instead of 22 s: Git writes its files 8 at a time. Your own `checkout.workers` setting wins
+- An open panel uses far less CPU. Each refresh, every 15 s, read the sub-worktree links with `wt config state get`, 1.5 s of CPU; it now reads them from Git config in about 0.01 s
+
 ## 2.17.1 (2026-12-23)
 
 ### Fixed

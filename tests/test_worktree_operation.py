@@ -146,6 +146,18 @@ class WorktreeOperationTests(unittest.TestCase):
         self.assertEqual(self.git("rev-parse", branch), commit)
         self.assertEqual((self.repo / ".git" / "removed-marker").read_text(), "removed")
 
+    def test_creation_checks_out_files_in_parallel_unless_configured(self):
+        hook = self.repo / ".git" / "hooks" / "post-checkout"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\ngit config --get checkout.workers > workers.txt\n")
+        hook.chmod(0o755)
+        for branch, configured, expected in (("a", None, "8"), ("b", "2", "2")):
+            if configured:
+                self.git("config", "checkout.workers", configured)
+            result = self.operation("create", branch, "master")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual((self.root / f"created-{branch}" / "workers.txt").read_text().strip(), expected)
+
     def test_failed_pre_remove_hook_preserves_worktree(self):
         self.hook("exit 23")
         path, branch = self.worktree()

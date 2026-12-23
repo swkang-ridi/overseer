@@ -341,29 +341,30 @@ local PARENT_KEY = "overseer-parent"
 local LEAD_KEY = "overseer-lead"
 M.PARENT_KEY, M.LEAD_KEY = PARENT_KEY, LEAD_KEY
 
--- done({ parents = child branch -> parent branch, leads = branch -> pane id }, err, cx). Read-only.
-function M.links(project, done)
-	local ok, wt = pcall(resolve_wt)
-	if not ok then
-		deferred_error(done, tostring(wt))
-		return
-	end
-	run({ wt, "-C", project.path, "config", "state", "get", "--format=json" }, function(result, err, cx)
-		if not result then done(nil, err, cx); return end
-		if result.status ~= 0 then done(nil, command_error("Cannot read sub-worktree links", result), cx); return end
-		local parsed, value = pcall(tern.json.decode, result.stdout)
-		if not parsed or type(value) ~= "table" then done(nil, "Cannot read Worktrunk state JSON", cx); return end
-		local links = { parents = {}, leads = {} }
-		for _, var in (if type(value.vars) == "table" then value.vars else {}) do
-			if type(var) == "table" and type(var.branch) == "string" and type(var.value) == "string" and var.value ~= "" then
-				if var.key == PARENT_KEY and var.value ~= var.branch then
-					links.parents[var.branch] = var.value
-				elseif var.key == LEAD_KEY and string.match(var.value, "^%d+$") then
-					links.leads[var.branch] = var.value
-				end
-			end
+-- The links in `git config -z --get-regexp` output: "key\nvalue\0" each.
+function M.parse_links(output)
+	local links = { parents = {}, leads = {} }
+	for branch, key, value in string.gmatch(output, "worktrunk%.state%.([^\n%z]+)%.vars%.([%w-]+)\n([^%z]*)%z") do
+		if key == PARENT_KEY and value ~= "" and value ~= branch then
+			links.parents[branch] = value
+		elseif key == LEAD_KEY and string.match(value, "^%d+$") then
+			links.leads[branch] = value
 		end
-		done(links, nil, cx)
+	end
+	return links
+end
+
+-- done({ parents = child branch -> parent branch, leads = branch -> pane id }, err, cx). Read-only.
+-- Straight from Git config, where Worktrunk keeps its variables: every refresh
+-- runs this, and `wt config state get` also gathers all of its other state,
+-- over a second of CPU in a large repository.
+function M.links(project, done)
+	local pattern = "^worktrunk\\.state\\..*\\.vars\\.(" .. PARENT_KEY .. "|" .. LEAD_KEY .. ")$"
+	git(project.path, { "config", "-z", "--get-regexp", pattern }, function(result, err, cx)
+		if not result then done(nil, err, cx)
+		-- Git exits 1 when nothing matches.
+		elseif result.status == 0 or result.status == 1 then done(M.parse_links(result.stdout), nil, cx)
+		else done(nil, command_error("Cannot read sub-worktree links", result), cx) end
 	end)
 end
 
