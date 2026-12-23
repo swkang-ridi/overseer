@@ -70,6 +70,9 @@ class LuauTests(unittest.TestCase):
     def test_oplog(self):
         self.run_tests("oplog")
 
+    def test_worktrunk(self):
+        self.run_tests("worktrunk", budget="return {}\n")
+
 
 if __name__ == "__main__":
     unittest.main()
