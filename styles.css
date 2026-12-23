@@ -54,7 +54,7 @@
   background-size: 12px 12px;
 }
 .sf-main [data-role='overseer.project'] {
-  gap: 2px;
+  gap: 5px;
 }
 .sf-main [data-role='overseer.projectHeader'] {
   padding: 0 0 2px;
@@ -85,10 +85,19 @@
   padding: 2px 4px;
   border-radius: 10px;
 }
-.sf-main [data-role='overseer.worktree']:hover {
-  background: var(--l1);
+/* Each worktree is a faint card, so its rows read as one item of a list. One
+   with sub-worktrees shares its card with them: the tree lines run through it. */
+.sf-main [data-role='overseer.project'] > [data-role='overseer.worktree'],
+.sf-main [data-role='overseer.lineage'] {
+  border-radius: 10px;
+  background: rgb(from var(--t1) r g b / 1.5%);
 }
-.sf-main [data-role='overseer.worktree'][data-mark='active'] {
+.sf-main [data-role='overseer.worktree']:hover,
+.sf-main [data-role='overseer.project'] > [data-role='overseer.worktree']:hover {
+  background: rgb(from var(--t1) r g b / 4%);
+}
+.sf-main [data-role='overseer.worktree'][data-mark='active'],
+.sf-main [data-role='overseer.project'] > [data-role='overseer.worktree'][data-mark='active'] {
   background: rgb(from var(--accent) r g b / 9%);
   box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b / 28%);
 }
