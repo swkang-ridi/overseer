@@ -179,8 +179,8 @@ end
 -- that most needs you.
 local AGENT_RANK = { waiting = 4, failed = 3, done = 2, working = 1 }
 
--- Agent activity in this window, per session id (as a string), per tab id
--- and per pane id: "waiting" (it asked you something), "failed" or "done"
+-- Agent activity in this window, per session id (as a string) and per
+-- pane id: "waiting" (it asked you something), "failed" or "done"
 -- (its turn ended while you looked elsewhere), or "working".
 -- Native agent blocks such as omp report their state;
 -- their `busy` stays set while they sit idle, so it isn't consulted for them.
@@ -250,12 +250,11 @@ local function agentActivity(cx)
 	local seen = snapshot(cx)
 	local tabSession = {}
 	for _, tab in seen.tabs do tabSession[tab.id] = tostring(tab.session) end
-	local activity = { sessions = {}, tabs = {}, panes = {} }
+	local activity = { sessions = {}, panes = {} }
 	local function mark(pane, tab, state)
 		activity.panes[pane] = state
 		local session = tabSession[tab] or ""
 		if (AGENT_RANK[activity.sessions[session]] or 0) < AGENT_RANK[state] then activity.sessions[session] = state end
-		if (AGENT_RANK[activity.tabs[tab]] or 0) < AGENT_RANK[state] then activity.tabs[tab] = state end
 	end
 	local finished = finishedAgents()
 	local panesById = {}
@@ -276,9 +275,9 @@ local function agentActivity(cx)
 	return activity
 end
 
--- What a tab row is called: the name the user gave the tab, else the title of
--- the pane doing its work. The focused pane is often a plugin block, such as
--- this navigator, so terminals and agents are preferred over plugin blocks.
+-- The rows under a worktree: one per terminal, agent or other content pane, so
+-- every side of a split is listed. Plugin blocks and canvases, such as this
+-- navigator, only stand in for a tab that holds nothing else.
 local function tabRows(cx, activity)
 	local seen = snapshot(cx)
 	local panesByTab = {}
@@ -294,38 +293,31 @@ local function tabRows(cx, activity)
 	end
 	local rows = {}
 	for _, tab in seen.tabs do
-		local panes = panesByTab[tab.id] or {}
-		local chosen, hasAgent, agentPane = nil, false, nil
-		for _, pane in panes do
-			if pane.kind == "agent" then hasAgent = true end
-			if agentPanes[pane.pane] and not agentPane then agentPane = pane.pane end
-		end
-		for _, pane in panes do
-			if pane.pane == tab.pane and pane.kind ~= "plugin" then chosen = pane; break end
-		end
-		if not chosen then
-			for _, pane in panes do
-				if pane.kind == "terminal" or pane.kind == "agent" then chosen = pane; break end
-			end
-		end
-		if not chosen then
-			for _, pane in panes do
-				if pane.kind ~= "plugin" then chosen = pane; break end
-			end
-		end
-		local title = chosen and chosen.title or tab.title
-		if (not title or title == "") and chosen then
-			title = chosen.running and chosen.running.line or chosen.program
-		end
 		local key = tostring(tab.session)
 		rows[key] = rows[key] or {}
-		table.insert(rows[key], {
-			id = tab.id, pane = tab.pane, agentPane = agentPane,
-			name = if tab.name and tab.name ~= "" then tab.name elseif title and title ~= "" then title else "Terminal",
-			agent = activity.tabs[tab.id],
-			-- An agent block keeps its tab busy even while idle; its state says more.
-			busy = tab.busy and not hasAgent,
-		})
+		local content = {}
+		for _, pane in panesByTab[tab.id] or {} do
+			if pane.kind ~= "plugin" and pane.kind ~= "canvas" then table.insert(content, pane) end
+		end
+		local named = tab.name ~= nil and tab.name ~= ""
+		if #content == 0 then
+			table.insert(rows[key], {
+				pane = tab.pane, busy = tab.busy,
+				name = if named then tab.name elseif tab.title and tab.title ~= "" then tab.title else "Terminal",
+			})
+		end
+		for _, pane in content do
+			local title = pane.title
+			if not title or title == "" then title = if pane.running then pane.running.line else pane.program end
+			table.insert(rows[key], {
+				pane = pane.pane, agentPane = if agentPanes[pane.pane] then pane.pane else nil,
+				-- A tab's own name can't tell the sides of its split apart.
+				name = if named and #content == 1 then tab.name elseif title and title ~= "" then title else "Terminal",
+				agent = activity.panes[pane.pane],
+				-- An agent block stays busy even while idle; its state says more.
+				busy = pane.busy == true and pane.kind ~= "agent",
+			})
+		end
 	end
 	return rows
 end
@@ -738,8 +730,9 @@ end
 -- Clicks and commands only queue their work: an overrun in their own hook
 -- would pause it and swallow clicks. While the timer hook is paused, though,
 -- queued work would wait out the pause, so it runs here instead.
-local function userAction(label, fn, cx)
-	if not cx or not timerPaused() then separately(label, fn); return end
+-- So does work marked `now` (see canvas_action).
+local function userAction(label, fn, cx, now)
+	if not cx or not (now or timerPaused()) then separately(label, fn); return end
 	local ok, err = pcall(fn, cx)
 	if not ok and problem ~= tostring(err) then report(cx, err) end
 end
@@ -1651,17 +1644,16 @@ local function startBriefs(cx, project, entry)
 	end
 end
 
--- Makes the agent in tab `tabId` the overseer session of the worktree at `path`.
-local function makeLead(cx, path, tabId)
+-- Makes the agent in `agentPane` the overseer session of the worktree at `path`.
+local function makeLead(cx, path, agentPane)
 	local project, worktree = findWorktree(path)
 	if not project or not worktree.branch then report(cx, "Worktree not found. Refresh Projects."); return end
 	if not coordinating(project) then report(cx, "Turn on agent coordination for this repository first.", "Agent coordination is off"); return end
 	local pane = nil
 	for _, agent in (worktreeAgents(cx)[path] or {}) do
-		local info = cx.session:pane(agent.pane)
-		if info and info.tab == tabId then pane = agent.pane end
+		if agent.pane == agentPane then pane = agent.pane end
 	end
-	if not pane then report(cx, "That tab has no running agent."); return end
+	if not pane then report(cx, "That pane has no running agent."); return end
 	local entry = cache[project.id]
 	entry.leads = entry.leads or {}
 	entry.leads[worktree.branch] = paneKey(pane)
@@ -3086,8 +3078,8 @@ local function canvasAction(ev, cx)
 	elseif ev.act == "visualize" then
 		visualizePr(cx, view.worktreePath(ev.node))
 	elseif ev.act == "make-lead" then
-		local path, tab = view.tabTarget(ev.node)
-		if path then makeLead(cx, path, tab) else report(cx, "Tab not found. Refresh Projects.") end
+		local path, pane = view.tabTarget(ev.node)
+		if path then makeLead(cx, path, pane) else report(cx, "Pane not found. Refresh Projects.") end
 	elseif ev.act == "create-child" then
 		local project, worktree = findWorktree(view.worktreePath(ev.node))
 		if project then openNewWorktree(cx, project, worktree)
@@ -3111,7 +3103,10 @@ local function canvasAction(ev, cx)
 		end
 	elseif ev.act == "tab" then
 		local pane = tonumber(ev.value)
-		if pane and cx.session:pane(pane) then cx.layout:focus(pane) end
+		if pane and cx.session:pane(pane) then
+			cx.layout:focus(pane)
+			follow(cx)
+		end
 	end
 end
 
@@ -3125,10 +3120,14 @@ for _, act in {
 } do CANVAS_ACTIONS[act] = true end
 
 -- Clicks only queue their work (see userAction): an overrun here would pause
--- the hook and swallow clicks until the pause ends.
+-- the hook and swallow clicks until the pause ends. Showing a session or pane
+-- that is already open is the exception: a 0 ms timer fires up to 250 ms late
+-- in a busy window (measured on Tern 1.0.2), and the switch itself takes a few
+-- ms, with its draw still queued.
 tern.on("canvas_action", function(ev, cx)
 	if not CANVAS_ACTIONS[ev.act] then return false end
-	userAction("click " .. ev.act, function(nextCx) canvasAction(ev, nextCx) end, cx)
+	local now = ev.act == "tab" or (ev.act == "open-worktree" and boundSession(ev.value, sessionsById(cx)) ~= nil)
+	userAction("click " .. ev.act, function(nextCx) canvasAction(ev, nextCx) end, cx, now)
 	return true
 end)
 

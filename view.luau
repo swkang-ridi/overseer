@@ -69,11 +69,11 @@ function View.projectId(node)
 	return unhex(type(node) == "string" and node:match("%.p(%x+)%.header$") or nil)
 end
 
--- A tab row's worktree path and tab id, from its node id (`…w<hex>.tab<id>`).
+-- A tab row's worktree path and pane id, from its node id (`…w<hex>.tab<pane>`).
 function View.tabTarget(node)
 	if type(node) ~= "string" then return nil, nil end
-	local hex, tab = node:match("%.w(%x+)%.tab(%d+)$")
-	return unhex(hex), tonumber(tab)
+	local hex, pane = node:match("%.w(%x+)%.tab(%d+)$")
+	return unhex(hex), tonumber(pane)
 end
 
 local function text(key, value, role, props)
@@ -215,9 +215,9 @@ local function details(worktree, branch)
 	local pr = worktree.pr and PR_STATES[worktree.pr.state]
 	if pr then table.insert(lines, "PR #" .. tostring(worktree.pr.number) .. " · " .. pr.label) end
 	if worktree.session then
-		local tabs = #(worktree.tabs or {})
+		local panes = #(worktree.tabs or {})
 		local agent = AGENT_STATUS[worktree.agent]
-		table.insert(lines, "Session: " .. plural(tabs, "tab") .. (if agent then " · " .. string.lower(agent.title) else ""))
+		table.insert(lines, "Session: " .. plural(panes, "pane") .. (if agent then " · " .. string.lower(agent.title) else ""))
 	else
 		table.insert(lines, "No session · click to open")
 	end
@@ -282,7 +282,7 @@ local function appendTabs(children, tabs)
 			table.insert(tabChildren, ui.node("text", { key = "unavailable", basis = "content", spans = { ui.span("No pane", "muted") } }))
 		end
 		table.insert(children, ui.node("row", {
-			key = "tab" .. string.format("%d", tab.id), role = "overseer.tabRow",
+			key = "tab" .. string.format("%d", tab.pane), role = "overseer.tabRow",
 			title = if tab.pane then "Focus " .. tab.name else "This tab has no focusable pane",
 			actions = {
 				click = if tab.pane then "tab=" .. tostring(tab.pane) else nil,

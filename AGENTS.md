@@ -21,7 +21,7 @@ Tern gives **every window-half callback 50 ms**. Tern's docs say native calls (t
 
 `budget.luau` owns this:
 
-- **Work runs in timer callbacks; every other hook only queues it.** Clicks (`canvas_action`), commands, and tab, pane, focus and agent events call `separately(label, fn)`, `followSoon()` or `followFrom(cx)`, and return. A paused `canvas_action` hook would swallow every click until the pause ends, so it must stay too small to trip. `budget.later(label, ms, fn)` is the only way to start a timer: it labels the callback so a timer pause names it.
+- **Work runs in timer callbacks; every other hook only queues it.** Clicks (`canvas_action`), commands, and tab, pane, focus and agent events call `separately(label, fn)`, `followSoon()` or `followFrom(cx)`, and return. A paused `canvas_action` hook would swallow every click until the pause ends, so it must stay too small to trip. `budget.later(label, ms, fn)` is the only way to start a timer: it labels the callback so a timer pause names it. The exception is a click that shows a session or pane that is already open: `userAction`'s `now` runs it in the click hook, because a 0 ms timer fired up to 240 ms late in a busy window (measured on Tern 1.0.2). The switch takes a few ms and its draw is still queued.
 - **A timer pause doesn't freeze the panel.** While the timer hook is paused (`timerPaused()`, from `pausedUntil`, which the `budget` event keeps per hook), `userAction` runs clicks and commands in their own hook instead of queuing them, `followFrom` moves the panel from the tab, pane and focus events themselves, and `redraw` draws at once (the first request per callback; later ones wait for the queued draw). Jobs finish from their watchers' process results (see Tick). The New worktree page asks the window through links instead (`tern-overseer:create?…`, `tern-overseer:close`): the window's `tern.route.link` handler runs in the link hook and acts through `userAction` too. Rename is Tern's own prompt (`cx:prompt`), whose answer comes in the `await` hook. Without this a click waited out the pause, up to 5 minutes, and seemed to do nothing.
 - **Pauses are logged.** The `budget` event logs `Overseer: Tern paused its <hook> hook for N s after a callback (<label>) ran over 50 ms` and, when the hook resumes, runs `followSoon` to catch the panel up.
 - **Make every step safe to cut short.** A callback that's cut short leaves its in-memory state behind and can lose its kv writes. So write the record that says "done" last: `checkJobs` takes a job off the books before deleting its receipt. In-memory "waiting for a result" marks (`entry.loading`, `prLoading`, `linksLoading`, `spinning`) hold when they were set (`claim`/`release`); one with no result 30 s after it was set, or after the process hook's last pause, counts as lost (`lost`), so the next refresh starts again and logs `refresh lost`. Before 2.6.3 a listing result cut short left `loading` set until a reload: no new worktrees, no PR updates, ↻ doing nothing.
@@ -152,7 +152,7 @@ What the user sees, precisely. README.md summarizes this; when behavior changes,
    - **Pull request** lists the repository's open pull requests (with the GitHub CLI); type a number, title, branch or author, or paste the PR's link. Worktrunk fetches its branch, a fork's too, so you can review it, run it, and push to it.
 5. **Everything else is a right-click away** (see [the menus](#the-menus)).
 
-The panel stays on the left of whichever tab you're looking at, across every session, and keeps the width you give it. Each project is a local Git repository, each worktree is a row, and the worktree's open tabs are listed under it. Click a tab row to jump to that tab; hover a worktree row for its branch, path, uncommitted changes and PR.
+The panel stays on the left of whichever tab you're looking at, across every session, and keeps the width you give it. Each project is a local Git repository, each worktree is a row, and its open panes are listed under it, one row each, so both sides of a split show. Click a pane's row to jump to it; hover a worktree row for its branch, path, uncommitted changes and PR.
 
 | You see | It means |
 |---|---|
@@ -171,10 +171,10 @@ The panel stays on the left of whichever tab you're looking at, across every ses
 | **Worktree gone** | Removed outside Overseer; its session is still open |
 | PR icon · Linear logo | The PR's state · the ticket the branch names (`feat/ENG-123-…`). With **Pull request number** on in Settings, a **PR#1234** label in the PR's state color comes first |
 | 🧊 | Parked in the Ice Box |
-| **Done** · **Failed** on a tab | That tab's agent turn ended while you were elsewhere |
-| **Overseer** on a tab | The session Overseer's [coordination](#coordination) messages go to (coordination on) |
+| **Done** · **Failed** on a pane's row | That pane's agent turn ended while you were elsewhere |
+| **Overseer** on a pane's row | The session Overseer's [coordination](#coordination) messages go to (coordination on) |
 
-Tab names leave out what the row already says: a GitHub pull request tab reads `#123 <title>`, without its author and repository. Hover a tab for its full name.
+A tab you named keeps that name in its row, unless it is split; then each row has its pane's title. Names leave out what the row already says: a GitHub pull request tab reads `#123 <title>`, without its author and repository. Hover a pane's row for its full name.
 
 ### The menus
 
@@ -193,7 +193,7 @@ Tab names leave out what the row already says: a GitHub pull request tab reads `
 | **Project settings…** | Opens Settings: the project's base branch (where new worktrees start from), Linear workspace (where ticket links point) and agent coordination |
 | **Remove project…** | Stops showing it. The repository, worktrees and sessions stay, and adding it again brings back its names and Ice Box. **Undo** on its notification puts it back right away. |
 
-On a tab, **Make overseer session** picks which of a worktree's agents gets Overseer's messages.
+On an agent's row, **Make overseer session** picks which of a worktree's agents gets Overseer's messages.
 
 A worktree removed outside Overseer (`wt remove`, `wt merge`, `git worktree remove`) shows as **Worktree gone** while its session is still open, so you can read what its agent last said. Its menu offers only **Close session**.
 

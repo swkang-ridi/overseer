@@ -2,6 +2,18 @@
 
 What changed in each Overseer release, newest first. Settings › Help & Diagnostics › Changelog shows the same.
 
+## 2.13.0 (2026-12-23)
+
+### Changed
+
+- Worktrees show up without waiting for their status. The list comes from `git worktree list`, and `git status` fills in the uncommitted-changes and conflict marks afterwards. A worktree whose status can't be read says **Unknown** instead of failing the whole project's list
+- The Projects panel lists every pane of a split tab, each with its own agent state. Before, a split showed only one of them. **Make overseer session** picks a pane too
+- A worktree's tooltip no longer shows line counts or commits ahead and behind, which came from `wt list`
+
+### Fixed
+
+- Clicking a worktree or pane that is already open switches at once. The switch used to wait for a timer that Tern could run up to about 240 ms late in a busy window
+
 ## 2.12.2 (2026-12-14)
 
 ### Fixed
