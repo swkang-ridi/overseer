@@ -340,7 +340,7 @@ local function generalSection()
 				"Park worktrees you're not working on at the bottom of their project. Off shows parked worktrees in place and hides the 🧊 button; they stay parked for when you turn it back on.",
 				ui.node("switch", { key = "icebox", on = prefs.icebox })),
 			row("branches-field", "Delete merged branches",
-				"Delete worktree also deletes the worktree's branch when Worktrunk finds it merged into the default branch. Unmerged branches are always kept.",
+				"Delete worktree also deletes the worktree's branch when it's merged into the base branch, by Git or by its pull request. Unmerged branches are always kept.",
 				ui.node("switch", { key = "deleteBranches", on = prefs.deleteBranches })),
 			row("pr-label-field", "Pull request number",
 				"Show a worktree's pull request number as a label, such as PR#1234, beside its pull request icon.",

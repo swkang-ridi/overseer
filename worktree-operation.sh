@@ -108,6 +108,10 @@ remove_worktree() {
     if [ "$(/usr/bin/stat -f %d "$target")" != "$(/usr/bin/stat -f %d "$common")" ]; then
         args+=(--foreground)
     fi
+    # In a partial clone, telling whether the branch is merged made Git download
+    # old file contents one by one, for minutes. Without them wt keeps the
+    # branch, and Overseer asks GitHub instead (see delete_merged_branch).
+    export GIT_NO_LAZY_FETCH=1
     # An empty array is unset to `set -u` in macOS's Bash 3.2.
     "$wt" -C "$repo" remove ${args[@]+"${args[@]}"} -- "$target"
     local status=$?

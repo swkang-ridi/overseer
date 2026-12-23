@@ -2,6 +2,13 @@
 
 What changed in each Overseer release, newest first. Settings › Help & Diagnostics › Changelog shows the same.
 
+## 2.22.1 (2026-12-23)
+
+### Fixed
+
+- With **Delete merged branches** on, deleting a worktree of a partial clone (`--filter=blob:none`) could take minutes, or fail when the remote couldn't be reached: finding out whether the branch is merged made Git download old files one by one. The deletion no longer downloads anything
+- **Delete merged branches** also recognizes a branch whose pull request into the project's base branch is merged with all of its commits, squash merges included. Overseer asks GitHub once the worktree is gone
+
 ## 2.22.0 (2026-12-23)
 
 ### Added
