@@ -8,6 +8,11 @@ local omplink = require("./omplink")
 local Prefs = require("./prefs")
 local windows = require("./windows")
 local awake = require("./awake")
+local Store = require("./store")
+local Agents = require("./agents")
+local Rails = require("./rails")
+local Picker = require("./picker")
+local Managed = require("./managed")
 
 local cache = {}
 -- Helper liveness probes: job id -> true while `kill -0` runs; dead[id] once it failed.
@@ -30,8 +35,6 @@ local sequence = 0
 -- The Linear CLI's workspace, for projects without one of their own: nil until
 -- looked up, false when unavailable (↻ tries again).
 local linearDefault
--- Defined with the coordination rails; refreshes call them.
-local railsAfterListing, railsAfterLinks, railsAfterPullRequests, railsAfterSwitch
 -- Defined with the jobs; launching one starts its watcher.
 local watchJob
 -- Until when Tern paused each of Overseer's hooks (tern.now() ms), from the
@@ -52,24 +55,6 @@ end
 local LOST_MS = 30000
 local function lost(since)
 	return tern.now() - math.max(since, pausedUntil.process or 0) > LOST_MS
-end
-
-local function records(key)
-	local value = tern.kv.get(key)
-	if value == nil then return {} end
-	assert(type(value) == "table", "Overseer storage is invalid: " .. key)
-	return value
-end
-
-local function projects()
-	return records("projects")
-end
-
-local function projectById(id)
-	for _, project in projects() do
-		if project.id == id then return project end
-	end
-	return nil
 end
 
 local function localHost(cx)
@@ -96,27 +81,11 @@ local function report(cx, text, title)
 	cx:toast("error", title or "Action failed", description)
 end
 
-local function sessionsById(cx)
-	local result = {}
-	for _, session in cx.sessions:list() do result[tostring(session.id)] = session end
-	return result
-end
-
--- `bindings` lets a caller that checks many worktrees read the store once.
-local function boundSession(path, sessions, bindings)
-	local binding = (bindings or records("sessions"))[path]
-	if binding then
-		local session = sessions[tostring(binding.id)]
-		if session and session.host == binding.host then return session end
-	end
-	return nil
-end
-
 local function activeWorktree(cx)
 	local current = cx.sessions:current()
-	for path, binding in records("sessions") do
+	for path, binding in Store.records("sessions") do
 		if binding.id == current.id and binding.host == current.host then
-			local project = projectById(binding.project)
+			local project = Store.projectById(binding.project)
 			if project then return project, { path = path } end
 		end
 	end
@@ -124,7 +93,7 @@ local function activeWorktree(cx)
 end
 
 local function removing(path, jobs)
-	for _, job in jobs or records("jobs") do
+	for _, job in jobs or Store.records("jobs") do
 		if job.kind == "remove" and job.path == path then return true end
 	end
 	return false
@@ -137,189 +106,6 @@ local removalChecks = {}
 -- Creations' progress, read from their setup tab (see trackCreations): job
 -- id -> { step, asking, needsYou, quiet, changedAt, ... }. In memory only.
 local progress = {}
-
--- Agent CLIs recognised in terminals, by program name.
-local AGENTS = {
-	omp = true, pi = true, claude = true, codex = true, opencode = true, gemini = true,
-	aider = true, amp = true, ["cursor-agent"] = true, crush = true, goose = true,
-}
-
--- Whether a shell command line runs an agent CLI, e.g. "omp", "cd x && claude",
--- "FOO=1 /usr/local/bin/codex --resume".
-local function runsAgent(line)
-	for segment in string.gmatch(line, "[^;&|]+") do
-		for word in string.gmatch(segment, "%S+") do
-			if not string.find(word, "=", 1, true) then
-				if AGENTS[string.match(word, "([^/]+)$")] then return true end
-				break
-			end
-		end
-	end
-	return false
-end
-
--- Agent turns that ended out of sight: pane id (string) -> "done" | "failed".
--- Kept in kv so a reload doesn't forget them; cleared once the pane's tab is
--- shown, its agent starts again, or the pane closes.
-local function finishedAgents()
-	return records("agents-finished")
-end
-
-local function setFinished(pane, outcome)
-	local finished = finishedAgents()
-	local key = tostring(pane)
-	if finished[key] == outcome then return false end
-	finished[key] = outcome
-	tern.kv.set("agents-finished", finished)
-	return true
-end
-
--- Which state shows when a tab or session holds agents in several: the one
--- that most needs you.
-local AGENT_RANK = { waiting = 4, failed = 3, done = 2, working = 1 }
-
--- Agent activity in this window, per session id (as a string) and per
--- pane id: "waiting" (it asked you something), "failed" or "done"
--- (its turn ended while you looked elsewhere), or "working".
--- Native agent blocks such as omp report their state;
--- their `busy` stays set while they sit idle, so it isn't consulted for them.
--- Agent CLIs in plain terminals only report progress, which Tern exposes as
--- `busy` (a CLI that hasn't reported progress yet counts as busy while it runs).
--- One callback's view of the window's panes, tabs and agents, so a draw
--- fetches each list once. A callback gets a fresh `cx`, so keying by it
--- scopes the snapshot to one; the age limit keeps it honest should a `cx`
--- ever be reused.
-local SNAPSHOT_MS = 100
-local snapshots = setmetatable({}, { __mode = "k" })
-
--- Agents' states. cx.agents:list() takes 7 to 20 ms (measured in 2.4.3; it
--- also returns every agent's last reply), while the pane list takes 0.1 ms and already says which
--- agent blocks exist and where. So states come from agent_state events, and
--- the full list is only read for agents no event has covered yet (those open
--- before this load) and every AGENT_RECONCILE_MS, in case an event was missed.
--- A pane the full list didn't report is recorded as false.
-local AGENT_RECONCILE_MS = 30000
-local agentStates = {}
-local agentCwds = {}
-local agentsListedAt = -AGENT_RECONCILE_MS
-
--- Reads the full agent list. The tick does it every AGENT_RECONCILE_MS in a
--- callback of its own, not in a draw: with a draw's own work it came close
--- to the 50 ms budget.
-local function listAgents(cx, panes)
-	agentStates, agentCwds = {}, {}
-	for _, pane in panes do
-		if pane.kind == "agent" then agentStates[pane.pane] = false end
-	end
-	for _, agent in cx.agents:list() do
-		agentStates[agent.pane], agentCwds[agent.pane] = agent.state, agent.cwd
-	end
-	agentsListedAt = tern.now()
-end
-
-local function agentBlocks(cx, panes)
-	for _, pane in panes do
-		if pane.kind == "agent" and agentStates[pane.pane] == nil then
-			listAgents(cx, panes)
-			break
-		end
-	end
-	local list = {}
-	for _, pane in panes do
-		local state = pane.kind == "agent" and agentStates[pane.pane]
-		if state then
-			local cwd = if pane.cwd and pane.cwd ~= "" then pane.cwd else agentCwds[pane.pane]
-			table.insert(list, { pane = pane.pane, state = state, cwd = cwd })
-		end
-	end
-	return list
-end
-
-local function snapshot(cx)
-	local found = snapshots[cx]
-	if not found or tern.now() - found.at > SNAPSHOT_MS then
-		local panes = cx.session:panes()
-		found = { panes = panes, tabs = cx.session:tabs(), agents = agentBlocks(cx, panes), at = tern.now() }
-		snapshots[cx] = found
-	end
-	return found
-end
-
-local function agentActivity(cx)
-	local seen = snapshot(cx)
-	local tabSession = {}
-	for _, tab in seen.tabs do tabSession[tab.id] = tostring(tab.session) end
-	local activity = { sessions = {}, panes = {} }
-	local function mark(pane, tab, state)
-		activity.panes[pane] = state
-		local session = tabSession[tab] or ""
-		if (AGENT_RANK[activity.sessions[session]] or 0) < AGENT_RANK[state] then activity.sessions[session] = state end
-	end
-	local finished = finishedAgents()
-	local panesById = {}
-	for _, pane in seen.panes do panesById[pane.pane] = pane end
-	for _, agent in seen.agents do
-		local state = if agent.state == "waiting_input" then "waiting"
-			elseif agent.state == "working" then "working"
-			else finished[tostring(agent.pane)]
-		local info = state and panesById[agent.pane]
-		if info and info.tab then mark(agent.pane, info.tab, state) end
-	end
-	for _, pane in seen.panes do
-		if pane.kind ~= "agent" and not activity.panes[pane.pane] and pane.busy and pane.running
-			and pane.tab and runsAgent(pane.running.line) then
-			mark(pane.pane, pane.tab, "working")
-		end
-	end
-	return activity
-end
-
--- The rows under a worktree: one per terminal, agent or other content pane, so
--- every side of a split is listed. Plugin blocks and canvases, such as this
--- navigator, only stand in for a tab that holds nothing else.
-local function tabRows(cx, activity)
-	local seen = snapshot(cx)
-	local panesByTab = {}
-	for _, pane in seen.panes do
-		if pane.tab then
-			panesByTab[pane.tab] = panesByTab[pane.tab] or {}
-			table.insert(panesByTab[pane.tab], pane)
-		end
-	end
-	local agentPanes = {}
-	for _, agent in seen.agents do
-		if agent.state ~= "exited" then agentPanes[agent.pane] = true end
-	end
-	local rows = {}
-	for _, tab in seen.tabs do
-		local key = tostring(tab.session)
-		rows[key] = rows[key] or {}
-		local content = {}
-		for _, pane in panesByTab[tab.id] or {} do
-			if pane.kind ~= "plugin" and pane.kind ~= "canvas" then table.insert(content, pane) end
-		end
-		local named = tab.name ~= nil and tab.name ~= ""
-		if #content == 0 then
-			table.insert(rows[key], {
-				pane = tab.pane, busy = tab.busy,
-				name = if named then tab.name elseif tab.title and tab.title ~= "" then tab.title else "Terminal",
-			})
-		end
-		for _, pane in content do
-			local title = pane.title
-			if not title or title == "" then title = if pane.running then pane.running.line else pane.program end
-			table.insert(rows[key], {
-				pane = pane.pane, agentPane = if agentPanes[pane.pane] then pane.pane else nil,
-				-- A tab's own name can't tell the sides of its split apart.
-				name = if named and #content == 1 then tab.name elseif title and title ~= "" then title else "Terminal",
-				agent = activity.panes[pane.pane],
-				-- An agent block stays busy even while idle; its state says more.
-				busy = pane.busy == true and pane.kind ~= "agent",
-			})
-		end
-	end
-	return rows
-end
 
 -- The first Linear-style ticket id in a branch name: feature/ENG-123-fix → ENG-123.
 -- Uppercase only, so names like chore/stage-1 aren't mistaken for tickets.
@@ -335,114 +121,6 @@ local function ticketFor(project, worktree)
 	return { id = id, url = "https://linear.app/" .. workspace .. "/issue/" .. id }
 end
 
--- Sub-worktrees. A branch's `overseer-parent` link (entry.parents) names a
--- branch; a worktree's owner is the top of that chain among the project's
--- listed worktrees, so nesting is one level deep. A link to a branch without
--- a listed worktree, a primary checkout as the child, or a cycle leaves the
--- worktree on top. `pending` adds links of creations still under way
--- (branch -> parent branch). Returns path -> owner path.
-local function owners(entry, pending)
-	local result = {}
-	if not entry or not entry.worktrees then return result end
-	local parents = entry.parents or {}
-	if pending then
-		parents = table.clone(parents)
-		for branch, parent in pending do
-			if parents[branch] == nil then parents[branch] = parent end
-		end
-	end
-	local byBranch = {}
-	for _, worktree in entry.worktrees do
-		if worktree.branch then byBranch[worktree.branch] = worktree end
-	end
-	for _, worktree in entry.worktrees do
-		if worktree.branch and not worktree.is_main then
-			local owner, branch, seen = nil, parents[worktree.branch], { [worktree.branch] = true }
-			while branch do
-				if seen[branch] then owner = nil; break end
-				local parent = byBranch[branch]
-				if not parent then break end
-				owner = parent
-				if parent.is_main then break end
-				seen[branch] = true
-				branch = parents[branch]
-			end
-			if owner then result[worktree.path] = owner.path end
-		end
-	end
-	return result
-end
-
--- Coordination rails (opt-in per repository; see wt.coordination). Overseer
--- tells a worktree's overseer session (an agent in one of its tabs) what
--- happens in its family of sub-worktrees, handing it over with cx.agents:ask.
--- Kept in kv "rails", keyed by worktree path unless noted; times are os.time()
--- seconds, so they survive restarts:
---   queue    messages waiting for the worktree's overseer session or the rate limit
---   unread   messages delivered since you last looked at the worktree's session
---   sentAt   per pane id: when that session last got a message
---   checkin  when an agent turn last ended in the worktree
---   told     what its parent was already told: waiting, failed, pr ("number@head")
-local function railsState()
-	local state = records("rails")
-	for _, key in { "queue", "unread", "sentAt", "checkin", "told" } do
-		if type(state[key]) ~= "table" then state[key] = {} end
-	end
-	return state
-end
-
--- macOS reaches /tmp, /var and /etc through /private; Worktrunk reports the
--- resolved path and agents may report either, so both compare without it.
-local function comparable(path)
-	local rest = string.match(path, "^/private(/[^/]+)")
-	if rest == "/tmp" or rest == "/var" or rest == "/etc" then return string.sub(path, 9) end
-	return path
-end
-
--- This window's running agent blocks per listed worktree path, matched by
--- working directory (the deepest worktree containing it).
-local function worktreeAgents(cx)
-	local paths = {}
-	for _, entry in cache do
-		for _, worktree in (entry.worktrees or {}) do table.insert(paths, worktree.path) end
-	end
-	local byPath = {}
-	for _, agent in snapshot(cx).agents do
-		if agent.state ~= "exited" and type(agent.cwd) == "string" then
-			local best, cwd = nil, comparable(agent.cwd)
-			for _, path in paths do
-				local root = comparable(path)
-				if (cwd == root or string.sub(cwd, 1, #root + 1) == root .. "/") and (not best or #path > #best) then
-					best = path
-				end
-			end
-			if best then
-				byPath[best] = byPath[best] or {}
-				table.insert(byPath[best], agent)
-			end
-		end
-	end
-	return byPath
-end
-
-local function paneKey(pane)
-	return string.format("%d", pane)
-end
-
--- The pane of a worktree's overseer session, in this window: its
--- `overseer-lead` while that agent runs here, else the worktree's only running
--- agent in any window when that one is here, else nil (so also nil while the
--- lead runs in another window, which delivers its messages).
-local function leadOf(entry, worktree, agents, others)
-	local live = agents[worktree.path] or {}
-	local lead = worktree.branch and entry and entry.leads and entry.leads[worktree.branch]
-	for _, agent in live do
-		if paneKey(agent.pane) == lead then return agent.pane end
-	end
-	if lead and others.panes[lead] then return nil end
-	return if #live == 1 and (others.count[worktree.path] or 0) == 0 then live[1].pane else nil
-end
-
 local function ago(seconds)
 	local minutes = math.floor((os.time() - seconds) / 60)
 	if minutes < 1 then return "just now" end
@@ -452,19 +130,19 @@ local function ago(seconds)
 end
 
 local function model(cx)
-	local sessions = sessionsById(cx)
-	local names = records("worktree-names")
-	local bindings, jobs = records("sessions"), records("jobs")
+	local sessions = Store.sessionsById(cx)
+	local names = Store.records("worktree-names")
+	local bindings, jobs = Store.records("sessions"), Store.records("jobs")
 	local prefs = Prefs.get()
 	local iceboxOn = prefs.icebox
 	-- Ice Box off: parked worktrees show in place; their marks stay for turning it back on.
-	local icebox = if iceboxOn then records("icebox") else {}
+	local icebox = if iceboxOn then Store.records("icebox") else {}
 	local showIcebox = tern.kv.get("show-icebox") ~= false
-	local activity = agentActivity(cx)
-	local tabs = tabRows(cx, activity)
-	local agents = worktreeAgents(cx)
+	local activity = Agents.agentActivity(cx)
+	local tabs = Agents.tabRows(cx, activity)
+	local agents = Rails.worktreeAgents(cx)
 	local others = windows.others(cx)
-	local rails = railsState()
+	local rails = Rails.railsState()
 	local seen = false
 	-- Creations in progress, by project and branch, and the parents of sub-worktrees among them.
 	local creating, creatingParents = {}, {}
@@ -491,7 +169,7 @@ local function model(cx)
 		notice = if notice and os.time() - notice.at < NOTICE_KEEP_S then notice else nil,
 	}
 	local current = cx.sessions:current()
-	for _, project in projects() do
+	for _, project in Store.projects() do
 		local entry = cache[project.id]
 		-- Agent coordination is opt-in per repository; off, none of its marks show.
 		local coordinating = entry ~= nil and entry.coordination == true
@@ -501,7 +179,7 @@ local function model(cx)
 			total = entry and entry.worktrees and #entry.worktrees or 0,
 			coordination = coordinating, coordinationKnown = entry ~= nil and entry.coordination ~= nil,
 		}
-		local ownerOf = owners(entry, creatingParents[project.id])
+		local ownerOf = Rails.owners(entry, creatingParents[project.id])
 		local items, byPath = {}, {}
 		for _, worktree in (entry and entry.worktrees or {}) do
 			local item = table.clone(worktree)
@@ -511,7 +189,7 @@ local function model(cx)
 			item.pr = not worktree.is_main and worktree.branch and entry.prs and entry.prs[worktree.branch] or nil
 			item.ticket = ticketFor(project, worktree)
 			item.parentLink = worktree.branch and entry.parents and entry.parents[worktree.branch] or nil
-			local session = boundSession(worktree.path, sessions, bindings)
+			local session = Store.boundSession(worktree.path, sessions, bindings)
 			item.session, item.tabs = session, session and tabs[tostring(session.id)] or {}
 			item.agent = session and activity.sessions[tostring(session.id)]
 			item.active = session ~= nil and session.id == current.id
@@ -520,7 +198,7 @@ local function model(cx)
 			item.iceboxEnabled = iceboxOn
 			item.prLabel = prefs.prLabel
 			item.coordination = coordinating
-			item.lead = if coordinating then leadOf(entry, worktree, agents, others) else nil
+			item.lead = if coordinating then Rails.leadOf(entry, worktree, agents, others) else nil
 			item.agentCount = #(agents[worktree.path] or {})
 			-- Git lists a new worktree while its setup may still be running.
 			item.creating = worktree.branch and creating[project.id] and creating[project.id][worktree.branch] or nil
@@ -571,7 +249,7 @@ local function model(cx)
 					else
 						row.hiddenIced += 1
 					end
-					if (AGENT_RANK[child.agent] or 0) > (AGENT_RANK[item.childAgent] or 0) then item.childAgent = child.agent end
+					if (Agents.AGENT_RANK[child.agent] or 0) > (Agents.AGENT_RANK[item.childAgent] or 0) then item.childAgent = child.agent end
 				end
 				for _, child in shownIced do table.insert(shown, child) end
 				item.family = nil
@@ -625,7 +303,7 @@ local function model(cx)
 		for path in (entry and entry.gone or {}) do table.insert(gonePaths, path) end
 		table.sort(gonePaths)
 		for _, path in gonePaths do
-			local session = boundSession(path, sessions, bindings)
+			local session = Store.boundSession(path, sessions, bindings)
 			if session then
 				if session.id == current.id then result.activePath = path end
 				local prefix = project.name .. " / "
@@ -754,7 +432,7 @@ local function redraw(cx)
 	end)
 end
 
-awake.configure(snapshot, runsAgent, redraw)
+awake.configure(Agents.snapshot, Agents.runsAgent, redraw)
 
 -- Marks `entry[key]` as started now and returns the mark, or nil while a run
 -- that isn't lost holds it. Taking over a lost mark goes in the operation log.
@@ -814,7 +492,7 @@ local function refreshPullRequests(project, entry)
 		if found then entry.prs, entry.prKey = found, key end
 		track(project, entry, "GitHub PR lookup", found ~= nil, err)
 		if cx then redraw(cx) end
-		if found and cx then railsAfterPullRequests(cx, project, entry) end
+		if found and cx then Rails.railsAfterPullRequests(cx, project, entry) end
 	end)
 end
 
@@ -833,8 +511,8 @@ local function refreshLinks(project, entry)
 			track(project, entry, "Agent coordination setting", on ~= nil, switchErr)
 			if nextCx then
 				redraw(nextCx)
-				if on ~= nil then railsAfterSwitch(nextCx, project, entry) end
-				if found then railsAfterLinks(nextCx, project, entry) end
+				if on ~= nil then Rails.railsAfterSwitch(nextCx, project, entry) end
+				if found then Rails.railsAfterLinks(nextCx, project, entry) end
 			end
 		end)
 	end)
@@ -862,17 +540,17 @@ end
 local function reconcileGone(cx, project, entry, worktrees)
 	local listed = {}
 	for _, worktree in worktrees do listed[worktree.path] = true end
-	local jobs = records("jobs")
+	local jobs = Store.records("jobs")
 	local function gone(path)
 		return not listed[path] and not removing(path, jobs) and not tern.fs.exists(path)
 	end
 	local before = entry.gone or {}
 	entry.gone = {}
-	local sessions = sessionsById(cx)
-	local bindings, unbound = records("sessions"), false
+	local sessions = Store.sessionsById(cx)
+	local bindings, unbound = Store.records("sessions"), false
 	for path, binding in bindings do
 		if binding.project == project.id and gone(path) then
-			if boundSession(path, sessions, bindings) then
+			if Store.boundSession(path, sessions, bindings) then
 				entry.gone[path] = true
 				if not before[path] then
 					oplog.write("info", { op = "worktree", event = "gone", project = project.name, path = path,
@@ -888,7 +566,7 @@ local function reconcileGone(cx, project, entry, worktrees)
 	end
 	if unbound then tern.kv.set("sessions", bindings) end
 	for _, key in { "worktree-names", "icebox" } do
-		local store = records(key)
+		local store = Store.records(key)
 		local paths, dropped = store[project.id], false
 		for path in (paths or {}) do
 			if gone(path) then
@@ -899,7 +577,7 @@ local function reconcileGone(cx, project, entry, worktrees)
 		if dropped then tern.kv.set(key, store) end
 	end
 	-- Rails records of gone worktrees (queues drain themselves in flushRails).
-	local rails, pruned = railsState(), false
+	local rails, pruned = Rails.railsState(), false
 	for _, key in { "told", "checkin", "unread" } do
 		for path in rails[key] do
 			if gone(path) then
@@ -924,7 +602,7 @@ local function refresh(cx, done, periodic)
 	lastRefresh = tern.now()
 	inferLinear()
 	local pending = 0
-	local registered = projects()
+	local registered = Store.projects()
 	for _, project in registered do
 		local entry = cache[project.id]
 		if not entry then
@@ -942,7 +620,7 @@ local function refresh(cx, done, periodic)
 				track(project, entry, "Worktree listing", worktrees ~= nil, err)
 				if worktrees then
 					if entry.cancelStatusScan then entry.cancelStatusScan() end
-					local visible = require("./managed").select(project, registered, worktrees, entry.parents or {})
+					local visible = Managed.select(project, registered, worktrees, entry.parents or {})
 					local previous, oldByPath = {}, {}
 					for _, tree in entry.worktrees do
 						previous[tree.path], oldByPath[tree.path] = tree.head, tree
@@ -967,7 +645,7 @@ local function refresh(cx, done, periodic)
 					end
 					if nextCx then
 						reconcileGone(nextCx, project, entry, worktrees)
-						railsAfterListing(nextCx, project, entry, previous)
+						Rails.railsAfterListing(nextCx, project, entry, previous)
 					end
 				end
 				pending -= 1
@@ -995,7 +673,7 @@ local function watchListings()
 			local state = if entry.loading then string.format("Git worktree list started %.0f s ago and hasn't answered", (now - entry.loading) / 1000)
 				elseif failing then "failing: " .. failing.err
 				else string.format("none started; the last refresh began %.0f s ago", (now - lastRefresh) / 1000)
-			local project = projectById(id)
+			local project = Store.projectById(id)
 			oplog.write("warn", { op = "refresh", event = "stale", project = if project then project.name else id,
 				detail = string.format("no worktree listing for %.0f s; %s", (now - last) / 1000, state) })
 		end
@@ -1165,7 +843,7 @@ end
 -- Forgets finished-agent marks you have now seen (their tab is shown) or that
 -- can't be seen any more (their pane closed).
 local function markSeen(cx)
-	local finished = finishedAgents()
+	local finished = Agents.finishedAgents()
 	if next(finished) == nil then return end
 	local tab = shownTab(cx)
 	local changed = false
@@ -1266,7 +944,7 @@ local function togglePanel(cx)
 end
 
 local function findWorktree(path)
-	for _, project in projects() do
+	for _, project in Store.projects() do
 		local entry = cache[project.id]
 		for _, worktree in (entry and entry.worktrees or {}) do
 			if worktree.path == path then return project, worktree end
@@ -1275,497 +953,22 @@ local function findWorktree(path)
 	return nil, nil
 end
 
+Rails.init({ cache = cache, findWorktree = findWorktree, redraw = redraw, report = report, lost = lost })
+Picker.init({ navigator = navigator, notificationLabel = notificationLabel, report = report, requireLocal = requireLocal })
+
 -- Shows the worktree's session, creating and binding one when it has none.
 -- The panel follows into it (see follow).
 local function ensureSession(cx, project, path, branch)
-	local session = boundSession(path, sessionsById(cx))
+	local session = Store.boundSession(path, Store.sessionsById(cx))
 	if session then
 		cx.sessions:switch(session.id)
 	else
 		session = cx.sessions:create({ name = project.name .. " / " .. (branch or "detached"), cwd = path })
-		local bindings = records("sessions")
+		local bindings = Store.records("sessions")
 		bindings[path] = { id = session.id, host = session.host, project = project.id }
 		tern.kv.set("sessions", bindings)
 	end
 	follow(cx)
-end
-
--- Coordination rails, the relays: what happens in a sub-worktree's session
--- reaches its parent's overseer session, and a parent branch moving reaches
--- the sub-worktrees built on it. Decisions come from Tern's agent states and
--- git, never from what an agent wrote; quoted text is only passed along.
-
--- A session gets at most one message a minute; what comes sooner waits in its
--- queue and goes out together. Messages you send from Projects skip the wait.
-local RAILS_RATE_S = 60
-local RAILS_QUEUE_MAX = 8
-local RAILS_ATTEMPTS = 3
--- A finished turn is relayed once its pull request is known, if that's within this long.
-local RAILS_PR_WAIT_S = 15 * 60
-
-local function oneLine(text, limit)
-	local flat = string.gsub(string.gsub(text or "", "%s+", " "), "^ ", "")
-	local cut = utf8.offset(flat, limit)
-	return if cut and cut <= #flat then string.sub(flat, 1, cut - 1) .. "…" else flat
-end
-
-local function treeLabel(project, worktree)
-	local name = (records("worktree-names")[project.id] or {})[worktree.path]
-	local branch = worktree.branch or "detached HEAD"
-	return if name then branch .. " (" .. name .. ")" else branch
-end
-
--- Whether a worktree takes part in a family: a parent link, or sub-worktrees.
-local function inFamily(entry, worktree)
-	local branch = worktree.branch
-	if not branch or not entry.parents then return false end
-	if entry.parents[branch] then return true end
-	for _, parent in entry.parents do
-		if parent == branch then return true end
-	end
-	return false
-end
-
-local function ownerTree(entry, worktree)
-	local ownerPath = owners(entry)[worktree.path]
-	for _, tree in (ownerPath and entry.worktrees or {}) do
-		if tree.path == ownerPath then return tree end
-	end
-	return nil
-end
-
--- Whether agent coordination is on for a project's repository. Unknown (not
--- read yet) counts as off.
-local function coordinating(project)
-	local entry = project and cache[project.id]
-	return entry ~= nil and entry.coordination == true
-end
-
--- Sends what waits in the queues to the worktrees' overseer sessions. Tern
--- hands each message to the agent as a prompt, queued until it can take one.
-local function flushRails(cx)
-	local rails = railsState()
-	local changed, delivered = false, false
-	-- Rate-limit marks only matter for RAILS_RATE_S; panes come and go.
-	for pane, at in rails.sentAt do
-		if type(at) ~= "number" or os.time() - at >= RAILS_RATE_S then rails.sentAt[pane], changed = nil, true end
-	end
-	if next(rails.queue) == nil then
-		if changed then tern.kv.set("rails", rails) end
-		return
-	end
-	local agents, others = worktreeAgents(cx), windows.others(cx)
-	for path, queue in rails.queue do
-		local project, worktree = findWorktree(path)
-		local pane = project and leadOf(cache[project.id], worktree, agents, others)
-		local now = false
-		for _, item in queue do now = now or item.now == true end
-		if not project and not tern.fs.exists(path) then
-			rails.queue[path], changed = nil, true
-		elseif project and cache[project.id].coordination == false then
-			-- Coordination was turned off: what was waiting goes too.
-			rails.queue[path], changed = nil, true
-		elseif pane and (now or os.time() - (rails.sentAt[paneKey(pane)] or 0) >= RAILS_RATE_S) then
-			rails.queue[path], changed = nil, true
-			rails.sentAt[paneKey(pane)] = os.time()
-			local texts, attempts = {}, 0
-			for _, item in queue do
-				table.insert(texts, item.text)
-				attempts = math.max(attempts, item.attempts or 0)
-			end
-			local text = if #texts == 1 then texts[1] else "Overseer: " .. #texts .. " updates.\n\n" .. table.concat(texts, "\n\n")
-			local ok, err = pcall(function() cx.agents:ask(pane, text) end)
-			if ok then
-				rails.unread[path] = (rails.unread[path] or 0) + 1
-				delivered = true
-				oplog.write("info", { op = "relay", event = "delivered", path = path,
-					detail = tostring(#texts) .. " message" .. (if #texts == 1 then "" else "s") })
-			else
-				oplog.write("warn", { op = "relay", event = "failed", path = path,
-					detail = tostring(err) .. (if attempts + 1 < RAILS_ATTEMPTS then "; will retry" else "; gave up") })
-				if attempts + 1 < RAILS_ATTEMPTS then
-					for _, item in queue do item.attempts = attempts + 1 end
-					rails.queue[path] = queue
-				end
-			end
-		end
-	end
-	if changed then tern.kv.set("rails", rails) end
-	if delivered then redraw(cx) end
-end
-
--- Queues `text` for the overseer session of the worktree at `path`; it goes
--- out once the worktree has one and the rate limit allows (`now` skips the wait).
--- Nothing is queued for a repository with coordination off.
-local function tell(cx, path, text, now)
-	local project = findWorktree(path)
-	if project and not coordinating(project) then return end
-	local rails = railsState()
-	local queue = rails.queue[path] or {}
-	table.insert(queue, { text = text, at = os.time(), now = now or nil })
-	while #queue > RAILS_QUEUE_MAX do table.remove(queue, 1) end
-	rails.queue[path] = queue
-	tern.kv.set("rails", rails)
-	flushRails(cx)
-end
-
--- Keeps `overseer-lead` true for worktrees in a family: a lead whose agent
--- stopped is cleared, and a worktree with one running agent gets it as lead.
--- With several and no lead, you pick one (Make overseer session). A lead
--- running in another window is that window's to keep. One write at a time,
--- the next when it's done: parallel `git config` writes fail on its lock.
-local function syncLeads(cx, project, entry)
-	if entry.coordination ~= true or not entry.leads or not entry.worktrees then return end
-	if entry.leadWriting and not lost(entry.leadWriting) then return end
-	entry.leadWriting = nil
-	local agents, others = worktreeAgents(cx), windows.others(cx)
-	for _, worktree in entry.worktrees do
-		local branch = worktree.branch
-		local lead = branch and entry.leads[branch]
-		if branch and not (lead and others.panes[lead]) and inFamily(entry, worktree) then
-			local pane = leadOf(entry, worktree, agents, others)
-			local value = if pane then paneKey(pane) else nil
-			if value ~= lead then
-				entry.leads[branch] = value
-				local started = tern.now()
-				entry.leadWriting = started
-				wt.set_var(project, branch, wt.LEAD_KEY, value, function(ok, err, nextCx)
-					if entry.leadWriting == started then entry.leadWriting = nil end
-					if not ok then tern.log.warn("Overseer: couldn't save the overseer session of " .. branch .. ": " .. tostring(err)) end
-					if nextCx then
-						syncLeads(nextCx, project, entry)
-						flushRails(nextCx)
-						redraw(nextCx)
-					end
-				end)
-				return
-			end
-		end
-	end
-end
-
-local function syncAllLeads(cx)
-	windows.publish(cx, worktreeAgents(cx))
-	for _, project in projects() do
-		local entry = cache[project.id]
-		if entry then syncLeads(cx, project, entry) end
-	end
-	flushRails(cx)
-end
-
--- Relays finished turns of sub-worktrees whose pull request is known: once per
--- PR and head commit, and only for turns that ended since Overseer has watched.
-local function noticeFinished(cx, project, entry)
-	local rails, changed = railsState(), false
-	for _, worktree in (entry.worktrees or {}) do
-		local told = rails.told[worktree.path]
-		local pr = worktree.branch and entry.prs and entry.prs[worktree.branch]
-		if told and told.finishedAt then
-			local owner = ownerTree(entry, worktree)
-			local key = pr and tostring(pr.number) .. "@" .. (worktree.head or "")
-			if not owner or os.time() - told.finishedAt > RAILS_PR_WAIT_S then
-				told.finishedAt, changed = nil, true
-			elseif pr and told.pr ~= key then
-				told.pr, told.finishedAt, changed = key, nil, true
-				local said = oneLine(told.lastMessage, 300)
-				tell(cx, owner.path, string.format(
-					"Overseer: sub-worktree %s finished a turn with PR #%s (%s): %s. Its last message: \"%s\"",
-					treeLabel(project, worktree), tostring(pr.number), tostring(pr.state), tostring(pr.url or ""), said))
-			end
-		end
-	end
-	if changed then
-		-- tell() rewrote the store; merge what this pass changed into the latest.
-		local latest = railsState()
-		for path, told in rails.told do latest.told[path] = told end
-		tern.kv.set("rails", latest)
-	end
-end
-
--- An agent's state changed: record check-ins, and relay a sub-worktree's
--- overseer session waiting, failing or finishing to its parent.
-local function onAgentChange(cx, pane, kind)
-	local agents = worktreeAgents(cx)
-	local project, entry, worktree = nil, nil, nil
-	for path, list in agents do
-		for _, candidate in list do
-			if candidate.pane == pane then
-				project, worktree = findWorktree(path)
-				entry = project and cache[project.id]
-			end
-		end
-	end
-	if not project or not coordinating(project) then return end
-	local rails = railsState()
-	local told = rails.told[worktree.path] or {}
-	if kind == "working" then
-		-- A new turn: a later wait or failure is news again.
-		told.waiting, told.failed = nil, nil
-	elseif kind ~= "waiting" then
-		rails.checkin[worktree.path] = os.time()
-	end
-	local owner = leadOf(entry, worktree, agents, windows.others(cx)) == pane and ownerTree(entry, worktree)
-	local text = nil
-	-- Only the full agent list has its last reply; this runs once per state change.
-	local said = ""
-	for _, listed in cx.agents:list() do
-		if listed.pane == pane then said = oneLine(listed.last_message, 300) end
-	end
-	local quoted = if said ~= "" then " Its last message: \"" .. said .. "\"" else ""
-	if owner and kind == "waiting" and not told.waiting then
-		told.waiting = true
-		text = string.format(
-			"Overseer: sub-worktree %s is waiting for an answer.%s\nAnswer with the overseer_family tool (action \"message\", to \"%s\").",
-			treeLabel(project, worktree), quoted, worktree.branch)
-	elseif owner and kind == "failed" and not told.failed then
-		told.failed = true
-		text = string.format("Overseer: sub-worktree %s's turn failed.%s", treeLabel(project, worktree), quoted)
-	elseif owner and kind == "done" then
-		told.finishedAt, told.lastMessage = os.time(), said
-	end
-	rails.told[worktree.path] = told
-	tern.kv.set("rails", rails)
-	if text then tell(cx, owner.path, text) end
-	if kind == "done" then noticeFinished(cx, project, entry) end
-	redraw(cx)
-end
-
--- A parent branch moved: sub-worktrees built on its earlier commits hear about it.
-local function noticeMoves(project, entry, previous)
-	local ownerOf = owners(entry)
-	for _, parent in entry.worktrees do
-		local old = previous[parent.path]
-		if old and parent.head and old ~= parent.head and parent.branch then
-			for _, child in entry.worktrees do
-				if ownerOf[child.path] == parent.path and child.branch then
-					-- Built on it: the child has the parent's old tip, and that tip isn't on the base branch.
-					wt.is_ancestor(project, old, child.branch, function(inChild)
-						if not inChild then return end
-						wt.is_ancestor(project, old, project.base, function(onBase)
-							if onBase ~= false then return end
-							wt.new_commits(project, old, parent.head, 5, function(lines, count, cx)
-								if not cx then return end
-								tell(cx, child.path, string.format(
-									"Overseer: your parent %s moved: %s (%s). %s is built on it, so it may need rebasing onto %s.",
-									parent.branch, if count == 0 then "history rewritten" else tostring(count) .. " new commit" .. (if count == 1 then "" else "s"),
-									table.concat(lines, "; "), child.branch, parent.branch))
-							end)
-						end)
-					end)
-				end
-			end
-		end
-	end
-end
-
--- Briefs: overseer-subworktree --brief leaves the sub-task's first prompt as
--- overseer-brief.md in the new worktree's private git dir, and beside it
--- overseer-brief.from: the pane it ran in (`TERN_PANE`) and when.
-local function briefFile(path)
-	local ok, text = pcall(tern.fs.read, path .. "/.git", 4096)
-	local gitdir = ok and type(text) == "string" and string.match(text, "^gitdir:%s*(.-)%s*$")
-	if not gitdir then return nil end
-	if string.sub(gitdir, 1, 1) ~= "/" then gitdir = path .. "/" .. gitdir end
-	return gitdir .. "/overseer-brief.md"
-end
-
--- Starts an omp session on a brief: in the worktree's session when it has one,
--- else a new bound session, without taking you away from what you're looking at.
-local function startBrief(cx, project, worktree, file)
-	local okRead, brief = pcall(tern.fs.read, file, 65536)
-	if not okRead or type(brief) ~= "string" then return end
-	local started = string.gsub(file, "%.md$", ".started.md")
-	-- Tern runs the command through your shell; keep the path a single plain word.
-	if string.find(started, "[^%w%._/%-]") then
-		report(cx, "Its git directory path has characters a shell would split: " .. started, "Brief not started")
-		return
-	end
-	-- Move it first, so the next refresh can't start it twice.
-	local reportBack = if coordinating(project) then ": report back with the overseer_family tool (to: parent).\n" else ".\n"
-	tern.fs.write(started, brief .. "\n\n---\nOverseer started this session from the brief your parent worktree left. "
-		.. "This worktree (" .. worktree.branch .. ") is its sub-worktree" .. reportBack)
-	tern.fs.remove(file)
-	local ternBin = wt.find_executable("tern") or "/Applications/Tern.app/Contents/MacOS/tern"
-	local session = boundSession(worktree.path, sessionsById(cx))
-	local argv = { ternBin, "new" }
-	if session then
-		for _, arg in { "tab", string.format("%d", session.id) } do table.insert(argv, arg) end
-	else
-		for _, arg in { "session", project.name .. " / " .. worktree.branch } do table.insert(argv, arg) end
-	end
-	for _, arg in { "--window", cx:window_key(), "--json", "--cwd", worktree.path, "--", "omp", "@" .. started } do
-		table.insert(argv, arg)
-	end
-	local ok, err = pcall(budget.process, "brief start", argv, { timeout_ms = 15000 }, function(result, nextCx)
-		local parsed, value = pcall(tern.json.decode, result.stdout or "")
-		if result.status ~= 0 or not parsed or type(value) ~= "table" then
-			-- Put the brief back for the next refresh to try again.
-			tern.fs.write(file, brief)
-			tern.fs.remove(started)
-			if nextCx then report(nextCx, tostring(result.stderr or "tern new failed"), "Brief not started") end
-			oplog.write("warn", { op = "brief", event = "failed", project = project.name, branch = worktree.branch,
-				detail = tostring(result.stderr or "tern new failed") })
-			return
-		end
-		if not session and value.session and nextCx then
-			local bindings = records("sessions")
-			local host = nil
-			for _, listed in nextCx.sessions:list() do
-				if listed.id == value.session then host = listed.host end
-			end
-			bindings[worktree.path] = { id = value.session, host = host, project = project.id }
-			tern.kv.set("sessions", bindings)
-		end
-		pcall(tern.fs.remove, windows.briefFrom(file))
-		oplog.write("info", { op = "brief", event = "started", project = project.name, branch = worktree.branch })
-		if nextCx then
-			nextCx:toast("info", "Sub-worktree started", treeLabel(project, worktree) .. " is working on its brief.")
-			redraw(nextCx)
-		end
-	end)
-	if not ok then
-		tern.fs.write(file, brief)
-		tern.fs.remove(started)
-		report(cx, tostring(err), "Brief not started")
-	end
-end
-
--- A brief whose asking pane runs in another window is that window's to start
--- (windows.briefElsewhere).
-local function startBriefs(cx, project, entry)
-	for _, worktree in entry.worktrees do
-		if worktree.branch and not worktree.is_main then
-			local file = briefFile(worktree.path)
-			if file and tern.fs.exists(file) and not windows.briefElsewhere(cx, file) then
-				startBrief(cx, project, worktree, file)
-			end
-		end
-	end
-end
-
--- Makes the agent in `agentPane` the overseer session of the worktree at `path`.
-local function makeLead(cx, path, agentPane)
-	local project, worktree = findWorktree(path)
-	if not project or not worktree.branch then report(cx, "Worktree not found. Refresh Projects."); return end
-	if not coordinating(project) then report(cx, "Turn on agent coordination for this repository first.", "Agent coordination is off"); return end
-	local pane = nil
-	for _, agent in (worktreeAgents(cx)[path] or {}) do
-		if agent.pane == agentPane then pane = agent.pane end
-	end
-	if not pane then report(cx, "That pane has no running agent."); return end
-	local entry = cache[project.id]
-	entry.leads = entry.leads or {}
-	entry.leads[worktree.branch] = paneKey(pane)
-	redraw(cx)
-	wt.set_var(project, worktree.branch, wt.LEAD_KEY, paneKey(pane), function(ok, err, nextCx)
-		if not ok and nextCx then report(nextCx, err, "Couldn't save the overseer session") end
-		if nextCx then flushRails(nextCx) end
-	end)
-end
-
--- Messages agents leave for their relatives (the overseer_family tool): one
--- JSON file per message in <repository git dir>/overseer/outbox/, delivered
--- to the recipient worktree's overseer session and then removed. Only for
--- repositories with coordination on; until it's on, files stay put.
-local MAIL_MAX_BYTES = 16384
-
-local function deliverMail(cx)
-	for _, project in projects() do
-		local entry = cache[project.id]
-		if coordinating(project) and entry.worktrees and #entry.worktrees > 0 then
-			local dir = project.id .. "/overseer/outbox"
-			local listed, names = pcall(tern.fs.list, dir)
-			for _, name in (if listed then names else {}) do
-				if string.sub(name, -5) == ".json" then
-					local file = dir .. "/" .. name
-					local read, text = pcall(tern.fs.read, file, MAIL_MAX_BYTES)
-					local decoded, mail = false, nil
-					if read then decoded, mail = pcall(tern.json.decode, text) end
-					local valid = decoded and type(mail) == "table" and type(mail.to) == "string"
-						and type(mail.text) == "string" and string.find(mail.text, "%S") ~= nil
-						and type(mail.from) == "table" and type(mail.from.branch) == "string"
-					if not valid then
-						oplog.write("warn", { op = "message", event = "unreadable", project = project.name, detail = name })
-					else
-						local ownerOf, target, sender = owners(entry), nil, nil
-						for _, tree in entry.worktrees do
-							if tree.branch == mail.to then target = tree end
-							if tree.branch == mail.from.branch then sender = tree end
-						end
-						if target then
-							local relation = if sender and ownerOf[target.path] == sender.path then "parent"
-								elseif sender and ownerOf[sender.path] == target.path then "sub-worktree"
-								else "relative"
-							oplog.write("info", { op = "message", event = "queued", project = project.name, branch = mail.to,
-								detail = "from " .. mail.from.branch })
-							tell(cx, target.path, string.format(
-								"Overseer: message from the overseer session of %s (your %s):\n\n%s\n\n(Reply with the overseer_family tool: action \"message\", to \"%s\".)",
-								mail.from.branch, relation, mail.text, mail.from.branch), true)
-						else
-							oplog.write("warn", { op = "message", event = "undeliverable", project = project.name, branch = mail.to,
-								detail = "from " .. mail.from.branch .. ": no worktree on that branch" })
-						end
-					end
-					pcall(tern.fs.remove, file)
-				end
-			end
-		end
-	end
-end
-
--- 2.4.0 made coordination opt-in. Once per repository, a project that already
--- used it (an overseer session on record, or relays in Overseer's state) keeps
--- it on; every other project starts off.
-function railsAfterSwitch(cx, project, entry)
-	local migrated = records("coordination-migrated")
-	if migrated[project.id] or entry.migrating then return end
-	-- Judge only with the listing and the links in.
-	if not entry.worktrees or #entry.worktrees == 0 or not entry.leads then return end
-	local used = entry.coordination == true or next(entry.leads) ~= nil
-	if not used then
-		local rails = railsState()
-		for _, worktree in entry.worktrees do
-			for _, key in { "queue", "unread", "checkin", "told" } do
-				if rails[key][worktree.path] ~= nil then used = true end
-			end
-		end
-	end
-	local function done()
-		local latest = records("coordination-migrated")
-		latest[project.id] = true
-		tern.kv.set("coordination-migrated", latest)
-	end
-	if entry.coordination == true or not used then done(); return end
-	entry.migrating = true
-	wt.set_coordination(project, true, function(ok, err, nextCx)
-		entry.migrating = nil
-		if not ok then
-			tern.log.warn("Overseer: couldn't keep agent coordination on for " .. project.name .. ": " .. tostring(err))
-			return
-		end
-		entry.coordination = true
-		done()
-		oplog.write("info", { op = "coordination", event = "on", project = project.name,
-			detail = "kept on: this repository used it before coordination became opt-in" })
-		if nextCx then redraw(nextCx) end
-	end)
-end
-
-function railsAfterListing(cx, project, entry, previous)
-	noticeMoves(project, entry, previous)
-	startBriefs(cx, project, entry)
-	syncLeads(cx, project, entry)
-	if entry.coordination ~= nil then railsAfterSwitch(cx, project, entry) end
-	flushRails(cx)
-end
-
-function railsAfterLinks(cx, project, entry)
-	syncLeads(cx, project, entry)
-	flushRails(cx)
-end
-
-function railsAfterPullRequests(cx, project, entry)
-	noticeFinished(cx, project, entry)
 end
 
 local function openWorktree(cx, path)
@@ -1774,7 +977,7 @@ local function openWorktree(cx, path)
 	local project, worktree = findWorktree(path)
 	if not project then
 		-- A worktree removed outside Overseer: its flagged session can still be shown.
-		local session = boundSession(path, sessionsById(cx))
+		local session = Store.boundSession(path, Store.sessionsById(cx))
 		if session and not tern.fs.exists(path) then
 			cx.sessions:switch(session.id)
 			follow(cx)
@@ -1794,12 +997,12 @@ local function token()
 end
 
 local function closeGuard(cx, path)
-	local session = boundSession(path, sessionsById(cx))
+	local session = Store.boundSession(path, Store.sessionsById(cx))
 	if not session then return nil, nil end
 	if session.locked then return nil, "Unlock the session first." end
 	local tabs = {}
 	for _, tab in cx.session:tabs() do tabs[tab.id] = tab.session end
-	for _, job in records("jobs") do
+	for _, job in Store.records("jobs") do
 		local tab = cx.session:tab_of(job.pane)
 		if tab and tabs[tab] == session.id then
 			return nil, "Finish or cancel the running operation."
@@ -1809,7 +1012,7 @@ local function closeGuard(cx, path)
 end
 
 local function closeManagedSession(cx, path, expected)
-	local bindings = records("sessions")
+	local bindings = Store.records("sessions")
 	local binding = bindings[path]
 	if not binding then return true end
 	if expected and (binding.id ~= expected.id or binding.host ~= expected.host) then return true end
@@ -1820,7 +1023,7 @@ local function closeManagedSession(cx, path, expected)
 			-- Land in the project's primary checkout session when it's open (it also
 			-- holds a deletion's output tab); otherwise any other session.
 			local replacement
-			local project = projectById(binding.project)
+			local project = Store.projectById(binding.project)
 			local primary = project and bindings[project.path]
 			for _, other in cx.sessions:list() do
 				if other.id ~= session.id and other.host == session.host then
@@ -1848,9 +1051,9 @@ end
 -- entries and session bindings are keyed by path, so they stay and come back
 -- if the repository is added again.
 local function requestProjectRemoval(cx, id)
-	local project = projectById(id)
+	local project = Store.projectById(id)
 	if not project then report(cx, "Project not found. Refresh Projects."); return end
-	for _, job in records("jobs") do
+	for _, job in Store.records("jobs") do
 		if job.project == project.id then
 			report(cx, "Finish the running worktree operation first.", "Project busy"); return
 		end
@@ -1867,7 +1070,7 @@ local removedProjects = {}
 local function removeProject(cx, request)
 	confirmation = nil
 	local kept = {}
-	for index, project in projects() do
+	for index, project in Store.projects() do
 		if project.id == request.project then
 			removedProjects[project.id] = { project = project, index = index }
 		else
@@ -1885,8 +1088,8 @@ end
 local function restoreProject(cx, id)
 	local removed = removedProjects[id]
 	removedProjects[id] = nil
-	if not removed or projectById(id) then return end
-	local all = projects()
+	if not removed or Store.projectById(id) then return end
+	local all = Store.projects()
 	table.insert(all, math.min(removed.index, #all + 1), removed.project)
 	tern.kv.set("projects", all)
 	cx:toast("info", "Project restored", notificationLabel(removed.project.name))
@@ -1896,7 +1099,7 @@ end
 
 -- Agent coordination, from the project's menu. Turning it on asks first.
 local function setCoordination(cx, id, on)
-	local project = projectById(id)
+	local project = Store.projectById(id)
 	if not project then report(cx, "Project not found. Refresh Projects."); return end
 	wt.set_coordination(project, on, function(ok, err, nextCx)
 		if not nextCx then return end
@@ -1904,18 +1107,18 @@ local function setCoordination(cx, id, on)
 		local entry = cache[project.id]
 		if entry then entry.coordination = on end
 		-- A choice made by hand settles the opt-in migration for this repository.
-		local migrated = records("coordination-migrated")
+		local migrated = Store.records("coordination-migrated")
 		migrated[project.id] = true
 		tern.kv.set("coordination-migrated", migrated)
 		oplog.write("info", { op = "coordination", event = if on then "on" else "off", project = project.name })
 		nextCx:toast("info", if on then "Agent coordination on" else "Agent coordination off", notificationLabel(project.name))
-		if on and entry then railsAfterLinks(nextCx, project, entry) else flushRails(nextCx) end
+		if on and entry then Rails.railsAfterLinks(nextCx, project, entry) else Rails.flushRails(nextCx) end
 		redraw(nextCx)
 	end)
 end
 
 local function requestCoordination(cx, id)
-	local project = projectById(id)
+	local project = Store.projectById(id)
 	if not project then report(cx, "Project not found. Refresh Projects."); return end
 	confirmation = { id = token(), kind = "coordination-on", path = project.path, label = project.name, project = project.id }
 	redraw(cx)
@@ -2016,8 +1219,8 @@ end
 -- is the current session: it closes on success, taking its tabs with it.
 -- Prefers the project's primary checkout session, then any other session.
 local function outputSession(cx, project, target)
-	local sessions = sessionsById(cx)
-	local primary = records("sessions")[project.path]
+	local sessions = Store.sessionsById(cx)
+	local primary = Store.records("sessions")[project.path]
 	if primary and primary.id ~= target.id and sessions[tostring(primary.id)] then return primary.id end
 	for _, session in cx.sessions:list() do
 		if session.id ~= target.id and session.host == target.host then return session.id end
@@ -2029,7 +1232,7 @@ end
 -- it's clean. With uncommitted changes and no `request.force` yet, it shows the
 -- changes for you to confirm instead; confirming calls back here with force set.
 local function beginRemoval(cx, request)
-	local project = projectById(request.project)
+	local project = Store.projectById(request.project)
 	if not project then
 		if confirmation == request then confirmation = nil end
 		report(cx, "Project is no longer registered."); redraw(cx); return
@@ -2049,7 +1252,7 @@ local function beginRemoval(cx, request)
 	local function launch(nextCx, worktree, force)
 		local _, guardError = closeGuard(nextCx, request.path)
 		if guardError then failed(nextCx, guardError); return end
-		local jobs = records("jobs")
+		local jobs = Store.records("jobs")
 		for _, job in jobs do
 			if job.project == project.id and (job.path == worktree.path or (worktree.branch and job.branch == worktree.branch)) then
 				failed(nextCx, "A Worktrunk operation is already running for this worktree."); return
@@ -2063,7 +1266,7 @@ local function beginRemoval(cx, request)
 		-- Like creation, the output tab opens in the background; you stay put.
 		local terminal = nextCx.layout:new_tab({ cwd = project.path, command = command }, { focus = false })
 		if not terminal then failed(nextCx, "Could not open the removal terminal."); return end
-		local target = records("sessions")[worktree.path]
+		local target = Store.records("sessions")[worktree.path]
 		if target and nextCx.sessions:current().id == target.id then
 			-- This session closes on success; keep the output somewhere that survives.
 			local keep = outputSession(nextCx, project, target)
@@ -2176,8 +1379,8 @@ local function moveUnder(cx, path)
 	if not project or not worktree.branch then report(cx, "Worktree not found. Refresh Projects."); return end
 	if worktree.is_main then report(cx, "The primary checkout can't be a sub-worktree."); return end
 	local entry = cache[project.id]
-	local ownerOf = owners(entry)
-	local names = records("worktree-names")[project.id] or {}
+	local ownerOf = Rails.owners(entry)
+	local names = Store.records("worktree-names")[project.id] or {}
 	local link = entry.parents and entry.parents[worktree.branch]
 	local items = {}
 	for _, candidate in entry.worktrees do
@@ -2207,7 +1410,7 @@ end
 
 local function requestWorktreeAction(cx, kind, path)
 	local project, worktree = findWorktree(path)
-	local binding = records("sessions")[path]
+	local binding = Store.records("sessions")[path]
 	-- A worktree removed outside Overseer is no longer listed; only its session can be closed.
 	if not project and not (kind == "close" and binding) then report(cx, "Worktree not found. Refresh Projects."); return end
 	if removing(path) then report(cx, "This worktree is already being deleted."); return end
@@ -2230,8 +1433,8 @@ local function requestWorktreeAction(cx, kind, path)
 	if removalChecks[path] then return end
 	-- A parent asks whether its sub-worktrees go too.
 	local entry = cache[project.id]
-	local ownerOf = owners(entry)
-	local names = records("worktree-names")[project.id] or {}
+	local ownerOf = Rails.owners(entry)
+	local names = Store.records("worktree-names")[project.id] or {}
 	local family = {}
 	for _, other in entry.worktrees do
 		if ownerOf[other.path] == path then
@@ -2271,7 +1474,7 @@ local function openNewWorktree(cx, project, parent)
 	end
 	local args = { project.id }
 	if parent then
-		local names = records("worktree-names")[project.id]
+		local names = Store.records("worktree-names")[project.id]
 		args = { project.id, parent.path, parent.branch, names and names[parent.path] or parent.branch }
 	end
 	local pane = cx:new_block(PAGE_BLOCK, args, "tab")
@@ -2303,215 +1506,12 @@ local function pageError(cx, pane, err)
 	cx.session:event(pane, { ev = "action", act = "retry", value = tostring(err) })
 end
 
--- AppleScript for macOS's native folder picker; the start folder arrives as an
--- argument, so no path is ever spliced into the script text.
-local CHOOSE_FOLDER = {
-	"on run argv",
-	'POSIX path of (choose folder with prompt "Choose a Git repository to add to Projects" default location (POSIX file (item 1 of argv)))',
-	"end run",
-}
-
--- Where the picker starts: beside the last project added, else ~/code, else ~.
-local function pickerStart()
-	local last = tern.kv.get("picker-start")
-	if type(last) == "string" and tern.fs.exists(last) then return last end
-	local home = tern.getenv("HOME") or "/"
-	if tern.fs.exists(home .. "/code") then return home .. "/code" end
-	return home
-end
-
-local picking = false
--- Defined below; addPicked reopens the picker after a non-repository choice,
--- in either picker (native on macOS, Tern's own elsewhere; see pickProject).
-local pickProject
-
-local function addPicked(cx, path)
-	wt.inspect(path, function(project, err, nextCx, notRepo)
-		if not nextCx then return end
-		if not project then
-			if notRepo then
-				-- Let them choose again, starting where they were.
-				report(nextCx, err, "Not a Git repository")
-				tern.kv.set("picker-start", path)
-				pickProject(nextCx)
-			else
-				report(nextCx, err, "Project not added")
-			end
-			return
-		end
-		for _, existing in projects() do
-			if existing.id == project.id then
-				nextCx:toast("info", "Already in Projects", notificationLabel(existing.name))
-				return
-			end
-		end
-		if project.base == "" then
-			report(nextCx, "Check out a branch, then add it again.", "No base branch found")
-			return
-		end
-		local all = projects()
-		table.insert(all, project)
-		tern.kv.set("projects", all)
-		tern.kv.set("picker-start", string.match(project.path, "^(.*)/[^/]+$") or project.path)
-		nextCx:toast("info", "Project added", notificationLabel(project.name))
-		navigator(nextCx)
-	end)
-end
-
--- Opens the folder picker; choosing a Git repository adds it right away.
--- macOS has a native one (osascript); every other host gets Tern's own, built
--- here because the window chunk stands at Luau's 200-local limit.
-function pickProject(cx)
-	if not requireLocal(cx) then return end
-	if picking then
-		cx:toast("info", "Folder picker already open", "Choose a folder or cancel it.")
-		return
-	end
-	picking = true
-	if not tern.fs.exists("/usr/bin/osascript") then
-		local function join(dir, name)
-			if dir:sub(-1) == "/" then return dir .. name end
-			return dir .. "/" .. name
-		end
-		-- At most 400 of the folder names, sorted, as paths in `path`.
-		local function first(names, path)
-			table.sort(names, function(a, b) return a:lower() < b:lower() end)
-			local kept = {}
-			for _, name in names do
-				table.insert(kept, join(path, name))
-				if #kept >= 400 then break end
-			end
-			return kept
-		end
-		-- The folders directly in `path`, hidden ones left out as macOS's
-		-- dialog does (Type a path… still reaches them). find lists them in a
-		-- process and tells folders from files itself, so a directory with
-		-- thousands of entries costs the window's 50 ms budget only the parse.
-		local function list(path, done)
-			wt.folders(path, function(result, nextCx, startErr)
-				if not nextCx then return end
-				local names = {}
-				if not result then
-					-- No find on this host (unusual): read the one folder here.
-					local ok, entries = pcall(tern.fs.list, path)
-					if not ok then done(nextCx, nil, startErr .. " / " .. tostring(entries)); return end
-					for _, name in entries do
-						-- A trailing slash makes exists() follow links and reject files.
-						if name:sub(1, 1) ~= "." and tern.fs.exists(join(path, name) .. "/") then table.insert(names, name) end
-						if #names >= 2000 then break end
-					end
-				elseif result.status ~= 0 and (result.stdout or "") == "" then
-					done(nextCx, nil, (result.stderr or ""):match("^%s*(.-)%s*$"))
-					return
-				else
-					for line in (result.stdout or ""):gmatch("[^\n]+") do
-						table.insert(names, line:match("([^/]+)$") or line)
-						if #names >= 2000 then break end
-					end
-				end
-				done(nextCx, first(names, path), nil)
-			end)
-		end
-		-- One folder per pick, every row carrying its path, so the chain keeps
-		-- no state. A non-repository choice reopens it where the person was.
-		local at
-		at = function(path)
-			-- Absolute, without `.`, `..` or doubled and trailing slashes.
-			local parts = {}
-			for part in path:gmatch("[^/]+") do
-				if part == ".." then table.remove(parts) elseif part ~= "." then table.insert(parts, part) end
-			end
-			path = "/" .. table.concat(parts, "/")
-			list(path, function(nextCx, here, err)
-				if not here then
-					picking = false
-					report(nextCx, "Couldn't read " .. path .. ": " .. tostring(err), "Folder picker failed")
-					return
-				end
-				local items = {
-					{ label = "Use this folder", detail = path, icon = "check", act = "choose", path = path },
-					{ label = "Type a path…", detail = "Jump straight to a folder", icon = "keyboard", act = "type", path = path },
-				}
-				local parent = path:match("^(.*)/[^/]+$")
-				if parent then
-					if parent == "" then parent = "/" end
-					table.insert(items, { label = "..", detail = parent, icon = "arrow-up", act = "into", path = parent })
-				end
-				for _, folder in here do
-					table.insert(items, { label = folder:match("([^/]+)$"), detail = folder, icon = "folder", act = "into", path = folder })
-				end
-				nextCx:pick({
-					placeholder = "Folder in " .. path,
-					icon = "folder-open",
-					action = "open folder",
-					items = items,
-				}):next(function(item, _pickErr, afterCx)
-					if not afterCx or not item then picking = false; return end
-					if item.act == "choose" then
-						picking = false
-						addPicked(afterCx, item.path)
-					elseif item.act == "type" then
-						afterCx:prompt({ value = item.path, placeholder = "Folder path", icon = "folder-open", action = "go" })
-							:next(function(text, _promptErr, typedCx)
-								if not typedCx then picking = false; return end
-								if text == nil then at(item.path); return end
-								local typed = text:gsub("^%s+", ""):gsub("%s+$", "")
-								local home = tern.getenv("HOME")
-								if home and typed:sub(1, 1) == "~" then typed = home .. typed:sub(2) end
-								-- A relative path starts from the folder shown.
-								if typed ~= "" and typed:sub(1, 1) ~= "/" then typed = join(item.path, typed) end
-								local isFile = typed ~= "" and tern.fs.exists(typed) and not tern.fs.exists(typed .. "/")
-								if typed == "" or (not isFile and not tern.fs.exists(typed)) then
-									if typed ~= "" then report(typedCx, "No such folder: " .. typed, "Folder picker") end
-									at(item.path)
-									return
-								end
-								if isFile then
-									report(typedCx, "Not a folder: " .. typed, "Folder picker")
-									at(item.path)
-									return
-								end
-								at(typed)
-							end)
-					else
-						at(item.path)
-					end
-				end)
-			end)
-		end
-		at(pickerStart())
-		return
-	end
-	local argv = { "/usr/bin/osascript" }
-	for _, line in CHOOSE_FOLDER do
-		table.insert(argv, "-e")
-		table.insert(argv, line)
-	end
-	table.insert(argv, pickerStart())
-	-- The picker waits for the user; give up after 30 minutes untouched.
-	wt.spawn(argv, { timeout_ms = 30 * 60 * 1000 }, function(result, nextCx, startErr)
-		picking = false
-		if not nextCx then return end
-		if not result then report(nextCx, "Couldn't open the folder picker: " .. startErr, "Folder picker failed"); return end
-		if result.status ~= 0 then
-			-- Cancel (AppleScript error -128), timeouts, and pickers ended by a
-			-- signal (status -1, e.g. a plugin reload) need no message.
-			if result.status == -1 or string.find(result.stderr or "", "-128", 1, true) then return end
-			report(nextCx, "Couldn't open the folder picker: " .. ((result.stderr or ""):match("^%s*(.-)%s*$")), "Folder picker failed")
-			return
-		end
-		local path = (result.stdout or ""):match("^%s*(.-)%s*$")
-		if #path > 1 then path = path:gsub("/+$", "") end
-		addPicked(nextCx, path)
-	end)
-end
-
 -- Starts Worktrunk's creation of `job.branch` (from the base, or with
 -- `job.source` an existing branch or pull request; see wt.creation_command)
 -- in a background tab and records `job` for checkJobs. Returns an error
 -- message instead when it cannot start.
 local function launchCreation(cx, project, job)
-	for _, other in records("jobs") do
+	for _, other in Store.records("jobs") do
 		if other.project == project.id and other.branch == job.branch then
 			return "Creation is already running. Check its setup terminal."
 		end
@@ -2526,7 +1526,7 @@ local function launchCreation(cx, project, job)
 	local tab = cx.session:tab_of(terminal)
 	if tab then cx.layout:name_tab(tab, (if job.pr then "Open PR #" .. job.pr .. ": " else "Create: ") .. job.branch) end
 	job.kind, job.project, job.receipt, job.pane, job.started = "create", project.id, receipt, terminal, os.time()
-	local jobs = records("jobs")
+	local jobs = Store.records("jobs")
 	jobs[id] = job
 	tern.kv.set("jobs", jobs)
 	watchJob(id, job)
@@ -2540,7 +1540,7 @@ end
 -- request; this starts the creation. A sub-worktree's parent branch comes from
 -- the page, so a refresh still under way after a reload can't lose it.
 local function createFromPage(cx, pane, fields)
-	local project = projectById(fields.project)
+	local project = Store.projectById(fields.project)
 	if not project then pageError(cx, pane, "This project is no longer in Projects."); return end
 	if type(fields.branch) ~= "string" or fields.branch == "" then pageError(cx, pane, "Enter a branch name."); return end
 	local displayName, nameError = Prefs.displayName(fields.name)
@@ -2566,7 +1566,7 @@ local function renameWorktree(cx, path)
 	if not project then report(cx, "Worktree not found. Refresh Projects."); return end
 	if removing(path) then report(cx, "This worktree is being deleted."); return end
 	local branch = worktree.branch or "Detached HEAD"
-	local current = (records("worktree-names")[project.id] or {})[path]
+	local current = (Store.records("worktree-names")[project.id] or {})[path]
 	cx:prompt({
 		value = current or "", icon = "pen", action = "rename",
 		placeholder = "Display name for " .. branch .. " (blank shows the branch)",
@@ -2574,7 +1574,7 @@ local function renameWorktree(cx, path)
 		if text == nil or not nextCx then return end
 		local name, nameError = Prefs.displayName(text)
 		if nameError then report(nextCx, nameError); return end
-		local names = records("worktree-names")
+		local names = Store.records("worktree-names")
 		names[project.id] = names[project.id] or {}
 		names[project.id][path] = name
 		tern.kv.set("worktree-names", names)
@@ -2586,7 +1586,7 @@ end
 -- The worktree's path is only known once Worktrunk has created it, so the
 -- display name and parent chosen at creation are attached afterwards, by branch.
 local function applyCreated(job)
-	local project = projectById(job.project)
+	local project = Store.projectById(job.project)
 	if not project or not (job.displayName or job.parent) then return end
 	-- Nested right away, so the row doesn't flash at the top level while the link is saved.
 	local entry = cache[project.id]
@@ -2599,7 +1599,7 @@ local function applyCreated(job)
 		for _, tree in trees do
 			if tree.branch == job.branch and not tree.is_main then
 				if job.parent then setParent(cx, project, job.branch, job.parent, "Couldn't nest the new worktree") end
-				local names = records("worktree-names")
+				local names = Store.records("worktree-names")
 				names[project.id] = names[project.id] or {}
 				-- A rename made while setup ran wins over the name typed at creation.
 				if job.displayName and names[project.id][tree.path] == nil then
@@ -2616,7 +1616,7 @@ end
 -- A worktree created for a ticket gets an omp agent in its session, already
 -- asked to read the ticket. Like the display name, its path is found by branch.
 local function startTicketAgent(job)
-	local project = projectById(job.project)
+	local project = Store.projectById(job.project)
 	if not job.agentPrompt or not project then return end
 	wt.list(project, function(trees, err, cx)
 		if not cx then return end
@@ -2700,7 +1700,7 @@ local function jobFinished(cx, job, status)
 	-- including a deletion that reported success but left its directory.
 	local succeeded = status == 0 and (job.kind ~= "remove" or not tern.fs.exists(job.path))
 	if succeeded and cx.session:pane(job.pane) then cx.layout:close(job.pane) end
-	local project = projectById(job.project)
+	local project = Store.projectById(job.project)
 	oplog.write(if succeeded and #warnings == 0 then "info" else "warn", {
 		op = if job.kind == "remove" then "remove" else "create", event = if succeeded then "finished" else "failed",
 		project = project and project.name, branch = job.branch, path = job.path, status = status, seconds = seconds,
@@ -2708,12 +1708,12 @@ local function jobFinished(cx, job, status)
 	})
 	if job.kind == "remove" then
 		if succeeded then
-			local names = records("worktree-names")
+			local names = Store.records("worktree-names")
 			if names[job.project] then
 				names[job.project][job.path] = nil
 				tern.kv.set("worktree-names", names)
 			end
-			local icebox = records("icebox")
+			local icebox = Store.records("icebox")
 			if icebox[job.project] then
 				icebox[job.project][job.path] = nil
 				tern.kv.set("icebox", icebox)
@@ -2754,7 +1754,7 @@ end
 -- as a backstop (a helper that died without a receipt, a watcher that couldn't
 -- start), from the tick.
 local function checkJobs(cx)
-	local jobs = records("jobs")
+	local jobs = Store.records("jobs")
 	local finished = {}
 	for id, job in jobs do
 		local status
@@ -2768,7 +1768,7 @@ local function checkJobs(cx)
 	end
 	if next(finished) == nil then return end
 	-- Before the jobs go: a creation the panel never heard of stays hidden.
-	require("./managed").finish(finished)
+	Managed.finish(finished)
 	-- Off the books before the receipts go: a callback cut short in between
 	-- leaves a stray receipt, never a job without one (which reads as failed).
 	for id in finished do jobs[id] = nil end
@@ -2829,7 +1829,7 @@ end
 local CREATE_QUIET_S = 60
 
 local function trackCreations(cx)
-	local jobs = records("jobs")
+	local jobs = Store.records("jobs")
 	local changed = false
 	for id, job in jobs do
 		if job.kind == "create" and job.pane then
@@ -2850,7 +1850,7 @@ local function trackCreations(cx)
 				state.quiet = if needsYou and not asking then quiet else nil
 				if needsYou and not state.told then
 					state.told = true
-					local project = projectById(job.project)
+					local project = Store.projectById(job.project)
 					local why = if asking then "It's asking a question in its setup tab"
 						else "No output for " .. quiet .. " s. It may be waiting for an answer"
 					notify(cx, "error", "Creating " .. (job.displayName or job.branch) .. " may need you", why,
@@ -2894,7 +1894,7 @@ local function command(id, title, icon, keys, run)
 	end })
 end
 command("projects", "Show or hide Projects", "branch", { "cmd+alt+shift+p" }, togglePanel)
-command("add", "Add project", "folder", nil, pickProject)
+command("add", "Add project", "folder", nil, Picker.pickProject)
 command("create", "Create worktree", "branch", nil, function(cx)
 	local project = activeWorktree(cx)
 	if project then openNewWorktree(cx, project) else navigator(cx); cx:toast("info", "Choose a project", "Click + beside a project's name.") end
@@ -2932,7 +1932,7 @@ local TICKET_PROMPT = "Please read ticket %s to understand your task and ask any
 
 local function projectNames()
 	local names = {}
-	for _, project in projects() do table.insert(names, project.name) end
+	for _, project in Store.projects() do table.insert(names, project.name) end
 	if #names == 0 then return "No projects are registered in Overseer." end
 	return "Overseer projects: " .. table.concat(names, ", ") .. "."
 end
@@ -2945,7 +1945,7 @@ local function ticketProject(cx, wanted)
 		return nil, "The current session isn't an Overseer worktree, so name the project. " .. projectNames()
 	end
 	if type(wanted) ~= "string" then return nil, "project must be a string." end
-	for _, project in projects() do
+	for _, project in Store.projects() do
 		if string.lower(project.name) == string.lower(wanted) or project.path == wanted then return project end
 	end
 	return nil, "No project named '" .. wanted .. "'. " .. projectNames()
@@ -2998,7 +1998,7 @@ end
 -- (`<branch>:<project id>`; a branch name can't hold a colon), so find its path.
 local function openBranch(cx, value)
 	local branch, id = string.match(value or "", "^([^:]+):(.+)$")
-	local project = id and projectById(id)
+	local project = id and Store.projectById(id)
 	if not project then report(cx, "Project not found. Refresh Projects."); return end
 	local function openListed(nextCx)
 		for _, tree in (cache[project.id] and cache[project.id].worktrees or {}) do
@@ -3033,7 +2033,7 @@ local function canvasAction(ev, cx)
 		return
 	end
 	if not requireLocal(cx) then return end
-	if ev.act == "add" then pickProject(cx)
+	if ev.act == "add" then Picker.pickProject(cx)
 	elseif ev.act == "refresh" then
 		refreshByHand(cx)
 	elseif ev.act == "collapse" then collapsed[ev.value] = not collapsed[ev.value]; redraw(cx)
@@ -3041,13 +2041,13 @@ local function canvasAction(ev, cx)
 	elseif ev.act == "move-under" then moveUnder(cx, view.worktreePath(ev.node))
 	elseif ev.act == "make-top-level" then makeTopLevel(cx, view.worktreePath(ev.node))
 	elseif ev.act == "create" then
-		local project = projectById(ev.value)
+		local project = Store.projectById(ev.value)
 		if project then openNewWorktree(cx, project) end
 	elseif ev.act == "open-worktree" then openWorktree(cx, ev.value)
 	elseif ev.act == "icebox-add" or ev.act == "icebox-remove" then
 		local project, worktree = findWorktree(view.worktreePath(ev.node))
 		if not project then report(cx, "Worktree not found. Refresh Projects."); return end
-		local icebox = records("icebox")
+		local icebox = Store.records("icebox")
 		icebox[project.id] = icebox[project.id] or {}
 		icebox[project.id][worktree.path] = if ev.act == "icebox-add" then true else nil
 		tern.kv.set("icebox", icebox)
@@ -3065,7 +2065,7 @@ local function canvasAction(ev, cx)
 		visualizePr(cx, view.worktreePath(ev.node))
 	elseif ev.act == "make-lead" then
 		local path, pane = view.tabTarget(ev.node)
-		if path then makeLead(cx, path, pane) else report(cx, "Pane not found. Refresh Projects.") end
+		if path then Rails.makeLead(cx, path, pane) else report(cx, "Pane not found. Refresh Projects.") end
 	elseif ev.act == "create-child" then
 		local project, worktree = findWorktree(view.worktreePath(ev.node))
 		if project then openNewWorktree(cx, project, worktree)
@@ -3112,7 +2112,7 @@ for _, act in {
 -- ms, with its draw still queued.
 tern.on("canvas_action", function(ev, cx)
 	if not CANVAS_ACTIONS[ev.act] then return false end
-	local now = ev.act == "tab" or (ev.act == "open-worktree" and boundSession(ev.value, sessionsById(cx)) ~= nil)
+	local now = ev.act == "tab" or (ev.act == "open-worktree" and Store.boundSession(ev.value, Store.sessionsById(cx)) ~= nil)
 	userAction("click " .. ev.act, function(nextCx) canvasAction(ev, nextCx) end, cx, now)
 	return true
 end)
@@ -3231,16 +2231,15 @@ tick = function(cx)
 	separately("job check", checkJobs)
 	separately("creation progress", trackCreations)
 	-- In case an agent_state event was missed (see listAgents).
-	if tern.now() - agentsListedAt >= AGENT_RECONCILE_MS then
-		agentsListedAt = tern.now()
+	if Agents.due() then
 		separately("agents", function(nextCx)
-			listAgents(nextCx, nextCx.session:panes())
+			Agents.listAgents(nextCx, nextCx.session:panes())
 			redraw(nextCx)
 		end)
 	end
 	-- Other windows judge this one's leads and briefs by what it last published.
 	if windows.due() then
-		separately("agents share", function(nextCx) if nextCx then windows.publish(nextCx, worktreeAgents(nextCx)) end end)
+		separately("agents share", function(nextCx) if nextCx then windows.publish(nextCx, Rails.worktreeAgents(nextCx)) end end)
 	end
 	-- A hidden panel refreshes more slowly. Slow status scans space refreshes further apart.
 	local interval = math.max(if #cx.canvas:list() > 0 then 15000 else 60000, listingCost())
@@ -3248,8 +2247,8 @@ tick = function(cx)
 		lastRefresh = tern.now()
 		separately("refresh", function(nextCx) refresh(nextCx, nil, true) end)
 	end
-	separately("mail", deliverMail)
-	separately("rails", flushRails)
+	separately("mail", Rails.deliverMail)
+	separately("rails", Rails.flushRails)
 	-- Events draw at once; the tick only for its clocks, every few seconds.
 	local clocks = tern.now() - lastTickDraw >= TICK_DRAW_MS
 	if clocks then lastTickDraw = tern.now() end
@@ -3311,15 +2310,15 @@ end
 -- rails record and relay the change, and an agent appearing or leaving can
 -- change a worktree's overseer session.
 tern.on("agent_state", function(ev, _cx)
-	agentStates[ev.pane] = ev.new
+	Agents.setState(ev.pane, ev.new)
 	if ev.new == "working" or ev.new == "waiting_input" then
-		separately("agent state", function() setFinished(ev.pane, nil) end)
+		separately("agent state", function() Agents.setFinished(ev.pane, nil) end)
 		separately("rails agent", function(cx)
-			if cx then onAgentChange(cx, ev.pane, if ev.new == "working" then "working" else "waiting") end
+			if cx then Rails.onAgentChange(cx, ev.pane, if ev.new == "working" then "working" else "waiting") end
 		end)
 	end
 	if ev.old == nil or ev.new == "exited" then
-		separately("rails leads", function(cx) if cx then syncAllLeads(cx) end end)
+		separately("rails leads", function(cx) if cx then Rails.syncAllLeads(cx) end end)
 	end
 	if ev.new == "working" or ev.old == "working" then
 		separately("awake", awake.syncWindow)
@@ -3331,13 +2330,13 @@ tern.on("agent_finished", function(ev, _cx)
 	if ev.result == "done" or ev.result == "failed" then
 		separately("agent finished", function(cx)
 			local info = cx.session:pane(ev.pane)
-			if info and info.tab ~= shownTab(cx) then setFinished(ev.pane, ev.result) end
+			if info and info.tab ~= shownTab(cx) then Agents.setFinished(ev.pane, ev.result) end
 		end)
 		separately("rails agent", function(cx)
-			if cx then onAgentChange(cx, ev.pane, ev.result) end
+			if cx then Rails.onAgentChange(cx, ev.pane, ev.result) end
 		end)
 	else
-		separately("rails leads", function(cx) if cx then syncAllLeads(cx) end end)
+		separately("rails leads", function(cx) if cx then Rails.syncAllLeads(cx) end end)
 	end
 	followSoon()
 end)
@@ -3352,7 +2351,7 @@ end)
 scheduleTick()
 startWake()
 separately("awake", awake.syncWindow)
-for id, job in records("jobs") do watchJob(id, job) end
+for id, job in Store.records("jobs") do watchJob(id, job) end
 -- Every load, so a fresh install or an upgrade to a new plugin dir links omp to this copy.
 budget.later("omp link", 0, function() omplink.ensure() end)
 -- 2.1's self-reload cooldown; nothing reads it any more.

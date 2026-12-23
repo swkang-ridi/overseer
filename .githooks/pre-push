@@ -1,0 +1,4 @@
+#!/bin/sh
+# A source that doesn't load leaves Tern without the panel, and installs come
+# straight from main. Turn on once per clone: git config core.hooksPath .githooks
+exec python3 -B "$(git rev-parse --show-toplevel)/tests/test_luau.py"

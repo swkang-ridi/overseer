@@ -128,6 +128,7 @@ Worktrunk owns the worktrees, Tern owns the sessions, and Overseer deletes a bra
 ## Troubleshooting
 
 - **"Worktrunk (wt) was not found".** Run `brew install worktrunk`. Overseer looks on Tern's PATH, then in `/opt/homebrew/bin`, `/usr/local/bin`, `~/.bun/bin` and `~/.local/bin`.
+- **Slow or busy in a large repository.** Run `git config core.fsmonitor true` and `git config core.untrackedCache true` in it. Overseer checks every listed worktree's status, and this lets Git skip reading every file.
 - **No PR badges.** Sign in with `gh auth login`. Badges only show for repositories whose `origin` is on GitHub.
 - **No ticket links.** Sign in with `linear auth login`, or pick a workspace for the project in Settings. The branch name needs a ticket ID such as `ENG-123`.
 - **A new worktree says "needs you?".** Setup is asking a question, usually a Worktrunk hook approval. Click the row, or **Answer** on its notification, to answer it.

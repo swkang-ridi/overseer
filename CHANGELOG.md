@@ -2,6 +2,13 @@
 
 What changed in each Overseer release, newest first. Settings › Help & Diagnostics › Changelog shows the same.
 
+## 2.16.0 (2026-12-23)
+
+### Changed
+
+- `window.luau` is split into modules, which leaves room under Luau's limit on local variables that had stopped Overseer from loading. A check before each push now catches that, and undefined names
+- Troubleshooting says how to make status checks in a large repository about eight times faster with Git's own file watcher
+
 ## 2.15.1 (2026-12-23)
 
 ### Fixed
