@@ -376,6 +376,7 @@ local function worktreeMenu(worktree)
 		if worktree.parentLink then
 			table.insert(menu, { id = "make-top-level", label = "Make top-level", icon = "arrow-up" })
 		end
+		table.insert(menu, { id = "remove-worktree", label = "Remove from Projects", icon = "folder-minus" })
 	end
 	if worktree.session or not worktree.is_main then table.insert(menu, "-") end
 	if worktree.session then table.insert(menu, { id = "close-session", label = "Close session", icon = "x" }) end
@@ -560,6 +561,7 @@ end
 local function projectNode(model, project)
 	local collapsed = model.collapsed and model.collapsed[project.id]
 	local menu = {
+		{ id = "add-worktree", label = "Add existing worktree…", icon = "folder-plus" },
 		{ id = "settings", label = "Project settings…", icon = "gear" },
 	}
 	if project.coordinationKnown then
@@ -626,9 +628,9 @@ local function projectNode(model, project)
 		end
 		if not project.loading and not project.error and #(project.worktrees or {}) == 0 and project.hiddenIced == 0 then
 			table.insert(children, ui.node("empty", {
-				key = "empty", variant = "inline", icon = "branch", text = "No worktrees created in Overseer",
+				key = "empty", variant = "inline", icon = "branch", text = "No worktrees here yet",
 			}, {
-				button("refresh", "Refresh", "refresh", { variant = "quiet", size = "sm" }),
+				button("add-worktree", "Add existing…", "add-worktree=" .. project.id, { variant = "quiet", size = "sm" }),
 			}))
 		end
 	end
