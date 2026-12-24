@@ -60,6 +60,7 @@ When debugging an overrun, read the log: `exceeded its budget; paused … hook="
 | `managed.luau` | Which worktrees the panel lists (`select`): the ones Overseer created, noted by `finish` when a creation job ends, sub-worktrees linked under them, and the ones you added or took out (`show`). |
 | `windows.luau` | Sharing between Tern windows, each running its own Overseer: every window's running agents (kv `agent-panes`; `publish`, `others`), and which window starts a brief (`briefElsewhere`). |
 | `cleanup.luau` | **Clean up merged worktrees…**: the search (`open`), picking, and the deletions it starts two at a time from the tick (`pump`), each through `beginRemoval` with its own checks. |
+| `blanks.luau` | Canvas panes with nothing in them (`check`): still loading after a start, or lost with the session daemon. `follow` waits for the first kind and replaces the panel when it's the second. |
 | `companion.luau` | Brings another plugin's panel docked right under the Projects panel along when it moves to another tab (`under`, `dock`). Only the plugins in `OWNERS`. |
 | `awake.luau` | Keeps the Mac awake with `/usr/bin/caffeinate -i -s -w $PPID` (idle sleep and lid-closed sleep while plugged in, tied to Tern's PID) across modes **Off**, **While agents work** (`auto`), and **On**, with exponential retry backoff on unexpected exit. |
 | `tests/test_worktree_operation.py`, `tests/test_subworktree.py` | Real Git/Worktrunk tests for the helper and the sub-worktree script. |
