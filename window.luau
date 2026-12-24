@@ -764,6 +764,7 @@ local function sizeTo(cx, tab, pane, want)
 end
 
 local Companion = require("./companion")
+local Blanks = require("./blanks")
 
 -- Moves the slot into `tab`, left of everything, unless it is already there.
 -- `fresh`: it was just opened, so the width it has is Tern's, not one you left it at.
@@ -888,7 +889,21 @@ local function follow(cx, tab)
 	if not tab then return end
 	if pageTab(cx, tab) then return end
 	local pane = slot(cx)
+	local loading, empty = Blanks.check(cx)
+	-- Whatever it shows once it fills may be old: draw it again.
+	if pane and empty[pane] ~= nil then rendered[pane] = nil end
+	-- Ours, or one a restart left in our place: close it and open a new panel.
+	local layout = cx.session:layout(tab)
+	local lost = pane or (layout and firstLeaf(layout.root))
+	if wantPanel and lost and empty[lost] then
+		tern.log.warn("Overseer: the Projects panel came back empty; opening it again")
+		cx.layout:close(lost)
+		rendered[lost] = nil
+		slotPane, panelTab, pane = nil, nil, nil
+	end
 	if not pane then
+		-- One of the canvases still loading may be the panel.
+		if loading then return end
 		if not wantPanel then return end
 		-- Gone while its tab remains: you closed it. Gone with its tab (a closed
 		-- session or tab): bring it back here.
@@ -906,7 +921,7 @@ local function follow(cx, tab)
 	end
 	-- Alone in the shown tab: its last terminal just closed. Close the tab as
 	-- Tern would have; the tab shown next takes the panel.
-	local layout = cx.session:tab_of(pane) == tab and cx.session:layout(tab)
+	layout = cx.session:tab_of(pane) == tab and cx.session:layout(tab)
 	if layout and not firstLeaf(layout.root, pane) then
 		cx.layout:park(pane)
 		return

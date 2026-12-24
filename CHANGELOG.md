@@ -2,6 +2,13 @@
 
 What changed in each Overseer release, newest first. Settings › Help & Diagnostics › Changelog shows the same.
 
+## 2.22.2 (2026-12-24)
+
+### Fixed
+
+- After a restart the Projects panel could stay an empty **Canvas**, or show no worktrees: when Tern's session daemon starts over, it can lose what the panel showed or bring back something older. Overseer now draws the panel again, and replaces one that stays empty for 5 seconds
+- Starting Tern no longer opens a second Projects panel for a moment while the saved one is still loading
+
 ## 2.22.1 (2026-12-23)
 
 ### Fixed

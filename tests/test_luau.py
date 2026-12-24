@@ -25,7 +25,7 @@ end
 stub.tern = { kv = {
 	get = function(key) return copy(values[key]) end,
 	set = function(key, value) values[key] = copy(value); stub.writes += 1 end,
-} }
+}, now = function() return stub.now end }
 return stub
 """
 OPLOG = 'local stub = require("./stub")\nreturn { recent = function() return stub.log end }\n'
@@ -69,6 +69,9 @@ class LuauTests(unittest.TestCase):
 
     def test_oplog(self):
         self.run_tests("oplog")
+
+    def test_blanks(self):
+        self.run_tests("blanks")
 
     def test_worktrunk(self):
         self.run_tests("worktrunk", budget="return {}\n")
