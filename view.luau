@@ -228,7 +228,8 @@ local function details(worktree, branch)
 		local agent = AGENT_STATUS[worktree.agent]
 		table.insert(lines, "Session: " .. plural(panes, "pane") .. (if agent then " · " .. string.lower(agent.title) else ""))
 	elseif worktree.handoff then
-		table.insert(lines, "Runs in Orca · click to read the conversation")
+		table.insert(lines, if worktree.agent == "working" or worktree.agent == "waiting" then "Runs in Orca · click to read the conversation"
+			else "Finished in Orca · click to go on with a copy in Tern")
 	else
 		table.insert(lines, "No session · click to open")
 	end
@@ -304,7 +305,7 @@ local function appendTabs(children, tabs, active, click)
 		table.insert(children, ui.node("row", {
 			key = if tab.orca then "orca" .. safeKey(tab.orca) else "tab" .. string.format("%d", tab.pane), role = "overseer.tabRow",
 			mark = if active then nil else "whole",
-			title = if not active then tab.name elseif tab.orca then "Read " .. tab.name
+			title = if not active then tab.name elseif tab.orca then "Open " .. tab.name
 				elseif tab.pane then "Focus " .. tab.name else "This tab has no focusable pane",
 			actions = {
 				click = if not active then click elseif tab.orca then "orca=" .. tab.orca
@@ -383,8 +384,11 @@ local function worktreeMenu(worktree)
 	local menu = {}
 	-- On another machine Overseer only looks (see remote.luau).
 	if worktree.remote then
-		-- A click shows its agent's conversation instead.
-		if worktree.handoff then table.insert(menu, { id = "show-in-orca", label = "Show in Orca", icon = "open" }) end
+		-- A click goes on with its agent in Tern, or shows what one at work says.
+		if worktree.handoff then
+			table.insert(menu, { id = "read-orca", label = "Read the conversation", icon = "message" })
+			table.insert(menu, { id = "show-in-orca", label = "Show in Orca", icon = "open" })
+		end
 		if worktree.handoff and not worktree.session then
 			table.insert(menu, { id = "open-here", label = "Open a session in Tern", icon = "terminal" })
 		end
@@ -434,7 +438,7 @@ local function worktreeNode(worktree, activePath)
 	-- Every node counts (see `ui` above), so a handoff is one row, not a card
 	-- with its worktree's name twice and its agent below.
 	local only = worktree.only
-	local label = worktree.displayName or (only and only.name) or branch
+	local label = worktree.displayName or worktree.agentName or branch
 	local active = activePath == worktree.path
 	local head = {
 		statusMark(worktree),
@@ -521,7 +525,7 @@ local function worktreeNode(worktree, activePath)
 	-- primary checkout's Primary badge already says what it is.
 	local subtitle = if worktree.creating then creatingSubtitle(worktree.creating)
 		elseif only then "Orca · " .. basename(worktree.path)
-		elseif worktree.displayName then branch
+		elseif worktree.displayName or worktree.agentName then branch
 		else basename(worktree.path)
 	-- A sub-worktree also says when its session last finished a turn.
 	if worktree.checkin and not worktree.creating then subtitle ..= " · checked in " .. worktree.checkin end
