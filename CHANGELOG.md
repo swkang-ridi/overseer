@@ -2,6 +2,17 @@
 
 What changed in each Overseer release, newest first. Settings › Help & Diagnostics › Changelog shows the same.
 
+## 2.23.0 (2026-12-26)
+
+### Added
+
+- **Projects on another machine.** With Tern connected to a remote host, **Add project** also offers that host and lists the repositories there. The panel shows the worktrees you add with their branch, uncommitted changes, pull request and agents, and a click opens a session in the worktree on that machine. It needs nothing but `git` there: Overseer reads over `ssh`, and looks pull requests up with this Mac's GitHub CLI. While the host isn't connected the project says **Offline** and its worktrees stay listed. Creating and deleting worktrees there isn't supported yet
+- The Projects panel also shows in sessions on a remote host
+
+### Changed
+
+- From a session on a remote host, creating or deleting a local worktree and opening Settings switch to this Mac instead of refusing
+
 ## 2.22.2 (2026-12-24)
 
 ### Fixed

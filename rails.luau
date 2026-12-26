@@ -587,7 +587,8 @@ end
 
 local function railsAfterListing(cx, project, entry, previous)
 	noticeMoves(project, entry, previous)
-	startBriefs(cx, project, entry)
+	-- `tern new session` opens on the shown host, and the brief is for this one.
+	if cx.hosts:current().kind == "local" then startBriefs(cx, project, entry) end
 	syncLeads(cx, project, entry)
 	if entry.coordination ~= nil then railsAfterSwitch(cx, project, entry) end
 	flushRails(cx)

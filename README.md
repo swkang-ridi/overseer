@@ -62,7 +62,7 @@ That's it. Tern downloads Overseer into its own plugins folder and loads it; no 
 ## Use it
 
 1. **Show Projects** with <kbd>⌘</kbd><kbd>⌥</kbd><kbd>⇧</kbd><kbd>P</kbd>.
-2. **Add a repo** with **+** in the panel's header.
+2. **Add a repo** with **+** in the panel's header. With Tern connected to a [remote host](#projects-on-another-machine), it can be one there.
 3. **Open a worktree** by clicking its card, then click one of its sessions to jump to it.
 4. **Start a new one** with **+** next to a project: on a new branch, a branch that already exists (yours, or a teammate's on the remote), or an open pull request. The panel lists these and the sub-worktrees agents make under them. For a worktree made outside Overseer, right-click the project → **Add existing worktree…**.
 5. **Keep your Mac awake** with the coffee button after ↻ in the panel's header: click to toggle **On** / **Off**, or right-click for **While agents work** (uses `caffeinate -i -s`, so lid-closed works while plugged in).
@@ -106,6 +106,10 @@ You get the branch, its session and an omp agent already reading the ticket.
 A task's worktree can own the worktrees of its sub-tasks. Agents create them for you, or use **Create sub-worktree…** or **Move under…** on a worktree's menu. Each has its own session, PR and ticket, folded under the task with **▾ N**.
 
 Turn on **agent coordination** from a project's right-click menu and their agents stay in touch: the task's agent is woken when a sub-task's agent needs an answer, fails or opens a PR, and sub-tasks hear when the task's branch moves. omp agents also hear their family's news before every prompt and can message each other. Messages only inform; they never trigger actions. It's off until you turn it on, per repository.
+
+## Projects on another machine
+
+Connect Tern to the machine (**Add remote host…**), then add a repository there with **+** in the panel's header. Add its worktrees with **Add existing worktree…** on the project's menu; clicking one opens a session on that machine. Overseer reads them over `ssh`, so `ssh <host>` has to work without asking for a password. The machine needs only `git`. Create and delete worktrees there yourself for now.
 
 ## Visualize a PR
 

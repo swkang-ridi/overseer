@@ -13,6 +13,7 @@ local Agents = require("./agents")
 local Rails = require("./rails")
 local Picker = require("./picker")
 local Managed = require("./managed")
+local Remote = require("./remote")
 
 local cache = {}
 -- Helper liveness probes: job id -> true while `kill -0` runs; dead[id] once it failed.
@@ -61,10 +62,9 @@ local function localHost(cx)
 	return cx.hosts:current().kind == "local"
 end
 
-local function requireLocal(cx)
-	if localHost(cx) then return true end
-	cx:toast("error", "Local host required", "Switch to the local host.")
-	return false
+-- Tabs open on the shown host: before one that must be on this machine.
+local function goLocal(cx)
+	if not localHost(cx) then cx.hosts:switch("local") end
 end
 
 -- Keep variable labels short without cutting a UTF-8 character.
@@ -177,6 +177,7 @@ local function model(cx)
 			id = project.id, name = project.name, path = project.path, base = project.base,
 			loading = not entry or entry.loading ~= nil, error = entry and entry.error, worktrees = {}, hiddenIced = 0,
 			total = entry and entry.worktrees and #entry.worktrees or 0,
+			host = project.host and Remote.label(project), offline = not Remote.connected(cx, project),
 			coordination = coordinating, coordinationKnown = entry ~= nil and entry.coordination ~= nil,
 		}
 		local ownerOf = Rails.owners(entry, creatingParents[project.id])
@@ -197,6 +198,7 @@ local function model(cx)
 			item.iced = not worktree.is_main and icebox[project.id] ~= nil and icebox[project.id][worktree.path] == true
 			item.iceboxEnabled = iceboxOn
 			item.prLabel = prefs.prLabel
+			item.remote = project.host ~= nil
 			item.coordination = coordinating
 			item.lead = if coordinating then Rails.leadOf(entry, worktree, agents, others) else nil
 			item.agentCount = #(agents[worktree.path] or {})
@@ -332,25 +334,32 @@ end
 -- The window's one Projects slot: the navigator canvas. Adopts what a reload
 -- (or an older, per-session version) left open and closes any extra, so a
 -- window never shows two. Overseer 2's forms took the panel's place; any a
--- restart brought back are closed.
-local slotPane = nil
+-- restart brought back are closed. A pane can't leave the machine it runs on,
+-- so each host you visit has a slot of its own: host id -> pane. This is the
+-- shown host's.
+local slots = {}
 local function slot(cx)
-	if slotPane and not cx.session:pane(slotPane) then slotPane = nil end
+	local host = cx.hosts:current()
+	local here = {}
+	for _, pane in host.panes do here[pane] = true end
+	local kept = slots[host.id]
+	if kept and not cx.session:pane(kept) then kept = nil end
 	local found = {}
 	for _, pane in cx.session:panes() do
 		if pane.block == "overseer.form" then cx.layout:close(pane.pane) end
 	end
 	for _, canvas in cx.canvas:list() do
-		if isNavigator(canvas) and cx.session:pane(canvas.pane) then table.insert(found, canvas.pane) end
+		if isNavigator(canvas) and here[canvas.pane] and cx.session:pane(canvas.pane) then table.insert(found, canvas.pane) end
 	end
-	slotPane = slotPane or found[1]
+	kept = kept or found[1]
 	for _, pane in found do
-		if pane ~= slotPane then
+		if pane ~= kept then
 			cx.layout:close(pane)
 			rendered[pane] = nil
 		end
 	end
-	return slotPane
+	slots[host.id] = kept
+	return kept
 end
 
 -- Slow draws trip Tern's budget and pause every timer (see budget.luau), so
@@ -492,7 +501,7 @@ local function refreshPullRequests(project, entry)
 		if found then entry.prs, entry.prKey = found, key end
 		track(project, entry, "GitHub PR lookup", found ~= nil, err)
 		if cx then redraw(cx) end
-		if found and cx then Rails.railsAfterPullRequests(cx, project, entry) end
+		if found and cx and not entry.remote then Rails.railsAfterPullRequests(cx, project, entry) end
 	end)
 end
 
@@ -505,6 +514,12 @@ local function refreshLinks(project, entry)
 	wt.links(project, function(found, err, cx)
 		if found then entry.parents, entry.leads = found.parents, found.leads end
 		track(project, entry, "Sub-worktree links", found ~= nil, err)
+		-- Coordination works through files on this machine.
+		if entry.remote then
+			release(entry, "linksLoading", mark)
+			if cx then redraw(cx) end
+			return
+		end
 		wt.coordination(project, function(on, switchErr, nextCx)
 			release(entry, "linksLoading", mark)
 			if on ~= nil then entry.coordination = on end
@@ -541,8 +556,9 @@ local function reconcileGone(cx, project, entry, worktrees)
 	local listed = {}
 	for _, worktree in worktrees do listed[worktree.path] = true end
 	local jobs = Store.records("jobs")
+	-- What isn't here can't be looked for: its listing alone decides.
 	local function gone(path)
-		return not listed[path] and not removing(path, jobs) and not tern.fs.exists(path)
+		return not listed[path] and not removing(path, jobs) and (Remote.split(path) ~= nil or not tern.fs.exists(path))
 	end
 	local before = entry.gone or {}
 	entry.gone = {}
@@ -576,6 +592,7 @@ local function reconcileGone(cx, project, entry, worktrees)
 		end
 		if dropped then tern.kv.set(key, store) end
 	end
+	if project.host then return end
 	-- Rails records of gone worktrees (queues drain themselves in flushRails).
 	local rails, pruned = Rails.railsState(), false
 	for _, key in { "told", "checkin", "unread" } do
@@ -593,7 +610,10 @@ local LISTING_SPACING = 20
 local LISTING_SPACING_MAX_MS = 120000
 local function listingCost()
 	local slowest = 0
-	for _, entry in cache do slowest = math.max(slowest, entry.listMs or 0) end
+	for _, entry in cache do
+		-- A remote project has its own pace (Remote.listed).
+		if not entry.remote then slowest = math.max(slowest, entry.listMs or 0) end
+	end
 	return math.min(slowest * LISTING_SPACING, LISTING_SPACING_MAX_MS)
 end
 
@@ -606,10 +626,12 @@ local function refresh(cx, done, periodic)
 	for _, project in registered do
 		local entry = cache[project.id]
 		if not entry then
-			entry = { worktrees = {}, since = tern.now() }
+			entry = { worktrees = {}, since = tern.now(), remote = project.host ~= nil }
 			cache[project.id] = entry
 		end
-		local mark = not (periodic and entry.cancelStatusScan) and claim(entry, "loading", project, "Git worktree list")
+		-- Off the network there's nothing to ask, and its rows stay as they are.
+		local skip = entry.remote and (not Remote.connected(cx, project) or (periodic and not Remote.due(entry)))
+		local mark = not skip and not (periodic and entry.cancelStatusScan) and claim(entry, "loading", project, "Git worktree list")
 		if mark then
 			pending += 1
 			refreshLinks(project, entry)
@@ -618,6 +640,7 @@ local function refresh(cx, done, periodic)
 				release(entry, "loading", mark)
 				entry.error = err
 				track(project, entry, "Worktree listing", worktrees ~= nil, err)
+				if entry.remote then Remote.listed(entry, worktrees ~= nil) end
 				if worktrees then
 					if entry.cancelStatusScan then entry.cancelStatusScan() end
 					local visible = Managed.select(project, registered, worktrees, entry.parents or {})
@@ -645,7 +668,7 @@ local function refresh(cx, done, periodic)
 					end
 					if nextCx then
 						reconcileGone(nextCx, project, entry, worktrees)
-						Rails.railsAfterListing(nextCx, project, entry, previous)
+						if not entry.remote then Rails.railsAfterListing(nextCx, project, entry, previous) end
 					end
 				end
 				pending -= 1
@@ -667,7 +690,7 @@ local function watchListings()
 	local now = tern.now()
 	for id, entry in cache do
 		local last = entry.listedAt or entry.since or now
-		if not entry.staleSince and now - last > LISTING_STALE_MS then
+		if not entry.remote and not entry.staleSince and now - last > LISTING_STALE_MS then
 			entry.staleSince = last
 			local failing = entry.failing and entry.failing["Worktree listing"]
 			local state = if entry.loading then string.format("Git worktree list started %.0f s ago and hasn't answered", (now - entry.loading) / 1000)
@@ -709,8 +732,9 @@ local DEFAULT_SHARE = 0.3
 local share = tonumber(tern.kv.get("panel-share")) or DEFAULT_SHARE
 -- Whether you want the panel shown; it reopens after vanishing with its tab.
 local wantPanel = tern.kv.get("panel-open") == true
--- The tab the panel was last placed in, to tell a closed panel from a closed tab.
-local panelTab = nil
+-- The tab each host's panel was last placed in (host id -> tab), to tell a
+-- closed panel from a closed tab.
+local panelTabs = {}
 
 local function firstLeaf(tree, skip)
 	if not tree then return nil end
@@ -774,8 +798,9 @@ local function pin(cx, tab, fresh)
 	local layout = cx.session:layout(tab)
 	if not layout then return end
 	local from = cx.session:tab_of(pane)
+	local host = cx.hosts:current().id
 	if from == tab and firstLeaf(layout.root) == pane then
-		panelTab = tab
+		panelTabs[host] = tab
 		return
 	end
 	local target = firstLeaf(layout.root, pane)
@@ -798,7 +823,7 @@ local function pin(cx, tab, fresh)
 	cx.layout:move(pane, target, "left", { focus = false })
 	sizeTo(cx, tab, pane, share)
 	if companion then Companion.dock(cx, tab, pane, companion) end
-	panelTab = tab
+	panelTabs[host] = tab
 end
 
 local function shownTab(cx)
@@ -867,6 +892,18 @@ local function setWantPanel(want)
 	tern.kv.set("panel-open", want)
 end
 
+-- You closed the panel or hid it: it goes on every host.
+local function hidePanels(cx)
+	setWantPanel(false)
+	for _, canvas in cx.canvas:list() do
+		if isNavigator(canvas) then
+			cx.layout:close(canvas.pane)
+			rendered[canvas.pane] = nil
+		end
+	end
+	slots, panelTabs = {}, {}
+end
+
 -- Opens a fresh navigator in `tab`.
 local function openPanel(cx, tab)
 	local data = model(cx)
@@ -874,8 +911,13 @@ local function openPanel(cx, tab)
 		title = NAVIGATOR.title, about = NAVIGATOR.about,
 		view = view.render(data), how = "beside", focus = false,
 	})
-	if not pane then report(cx, err or "Could not open the Projects panel"); return nil end
-	slotPane = pane
+	local host = cx.hosts:current()
+	if not pane then
+		report(cx, err or "Could not open the Projects panel")
+		panelTabs[host.id] = false
+		return nil
+	end
+	slots[host.id] = pane
 	rendered[pane] = tern.json.encode(data)
 	if tab then pin(cx, tab, true) end
 	return pane
@@ -884,7 +926,8 @@ end
 -- Keeps the panel in the shown tab. Runs on every tab, pane and focus event and
 -- each tick, so one disabled hook can't leave it behind.
 local function follow(cx, tab)
-	if not localHost(cx) then return end
+	local host = cx.hosts:current()
+	if host.state ~= "connected" then return end
 	tab = tab or shownTab(cx)
 	if not tab then return end
 	if pageTab(cx, tab) then return end
@@ -899,7 +942,7 @@ local function follow(cx, tab)
 		tern.log.warn("Overseer: the Projects panel came back empty; opening it again")
 		cx.layout:close(lost)
 		rendered[lost] = nil
-		slotPane, panelTab, pane = nil, nil, nil
+		slots[host.id], panelTabs[host.id], pane = nil, nil, nil
 	end
 	if not pane then
 		-- One of the canvases still loading may be the panel.
@@ -909,13 +952,14 @@ local function follow(cx, tab)
 		-- session or tab): bring it back here.
 		local tabStillOpen = false
 		for _, info in cx.session:tabs() do
-			if info.id == panelTab then tabStillOpen = true end
+			if info.id == panelTabs[host.id] then tabStillOpen = true end
 		end
 		if tabStillOpen then
-			setWantPanel(false)
-			panelTab = nil
+			hidePanels(cx)
 			return
 		end
+		-- This host refused it; the shortcut asks again.
+		if panelTabs[host.id] == false then return end
 		openPanel(cx, tab)
 		return
 	end
@@ -933,7 +977,6 @@ end
 
 -- Shows the Projects panel in the shown tab and focuses it, opening it if needed.
 local function navigator(cx)
-	if not requireLocal(cx) then return nil end
 	setWantPanel(true)
 	local tab = shownTab(cx)
 	local pane = slot(cx)
@@ -950,13 +993,9 @@ end
 
 -- The Projects shortcut: hides the panel when it has focus, otherwise shows and focuses it.
 local function togglePanel(cx)
-	if not requireLocal(cx) then return end
 	local pane = slot(cx)
 	if pane and cx.session:focused() == pane then
-		setWantPanel(false)
-		cx.layout:close(pane)
-		rendered[pane] = nil
-		slotPane, panelTab = nil, nil
+		hidePanels(cx)
 		return
 	end
 	navigator(cx)
@@ -973,7 +1012,7 @@ local function findWorktree(path)
 end
 
 Rails.init({ cache = cache, findWorktree = findWorktree, redraw = redraw, report = report, lost = lost })
-Picker.init({ navigator = navigator, notificationLabel = notificationLabel, report = report, requireLocal = requireLocal })
+Picker.init({ navigator = navigator, notificationLabel = notificationLabel, report = report })
 
 -- Shows the worktree's session, creating and binding one when it has none.
 -- The panel follows into it (see follow).
@@ -981,17 +1020,31 @@ local function ensureSession(cx, project, path, branch)
 	local session = Store.boundSession(path, Store.sessionsById(cx))
 	if session then
 		cx.sessions:switch(session.id)
-	else
-		session = cx.sessions:create({ name = project.name .. " / " .. (branch or "detached"), cwd = path })
+		follow(cx)
+		return
+	end
+	Remote.enter(cx, project, function(nextCx, err)
+		if err then report(nextCx, err, "Couldn't open the session"); return end
+		local _, dir = Remote.split(path)
+		session = nextCx.sessions:create({ name = project.name .. " / " .. (branch or "detached"), cwd = dir })
 		local bindings = Store.records("sessions")
 		bindings[path] = { id = session.id, host = session.host, project = project.id }
 		tern.kv.set("sessions", bindings)
-	end
-	follow(cx)
+		follow(nextCx)
+		redraw(nextCx)
+	end)
+end
+
+-- Connect on an offline project's header; its worktrees are listed once it's up.
+local function connectProject(cx, id)
+	local project = Store.projectById(id)
+	if not project then report(cx, "Project not found. Refresh Projects."); return end
+	Remote.enter(cx, project, function(nextCx, err)
+		if err then report(nextCx, err, "Couldn't connect") end
+	end)
 end
 
 local function openWorktree(cx, path)
-	if not requireLocal(cx) then return end
 	if removing(path) then report(cx, "Check the Delete tab.", "Deletion in progress"); return end
 	local project, worktree = findWorktree(path)
 	if not project then
@@ -1005,7 +1058,7 @@ local function openWorktree(cx, path)
 		end
 		report(cx, "Worktree not found. Refresh Projects."); return
 	end
-	if not tern.fs.exists(path) then report(cx, "Worktree directory is missing: " .. path, "Worktree unavailable"); refresh(cx); return end
+	if not project.host and not tern.fs.exists(path) then report(cx, "Worktree directory is missing: " .. path, "Worktree unavailable"); refresh(cx); return end
 	ensureSession(cx, project, path, worktree.branch)
 	redraw(cx)
 end
@@ -1060,7 +1113,13 @@ local function closeManagedSession(cx, path, expected)
 					replacement = replacement or other
 				end
 			end
-			shown = replacement or cx.sessions:create({ name = "Projects", cwd = project and project.path })
+			-- Its host's last one: back to this machine.
+			if not replacement and project and project.host then
+				for _, other in cx.sessions:list() do
+					if other.host ~= session.host then replacement = other; break end
+				end
+			end
+			shown = replacement or cx.sessions:create({ name = "Projects", cwd = project and not project.host and project.path or nil })
 			local moveError = moveJobTabs(cx, session.id, shown.id)
 			if moveError then return false, moveError end
 			if replacement then cx.sessions:switch(replacement.id) end
@@ -1282,6 +1341,8 @@ local function beginRemoval(cx, request)
 	end
 	local function launch(nextCx, worktree, force)
 		local _, guardError = closeGuard(nextCx, request.path)
+		-- The helper's tab opens on the shown host.
+		if not localHost(nextCx) then guardError = "Switch to the local host, then delete it again." end
 		if guardError then failed(nextCx, guardError); return end
 		local jobs = Store.records("jobs")
 		for _, job in jobs do
@@ -1389,6 +1450,7 @@ local function confirmWorktreeAction(cx, id, all)
 		redraw(cx)
 		return
 	end
+	goLocal(cx)
 	if request.kind == "delete-family" then deleteFamily(cx, request, all == true); return end
 	if request.kind == "cleanup" then Cleanup.start(cx, request); return end
 	request.checking = true
@@ -1460,14 +1522,14 @@ local function addExisting(cx, id)
 		if not trees then report(nextCx, err, "Couldn't list worktrees"); return end
 		local shown = {}
 		for _, tree in (cache[id] and cache[id].worktrees or {}) do shown[tree.path] = true end
-		local home = tern.getenv("HOME")
+		local home = if project.host then nil else tern.getenv("HOME")
 		local items = {}
 		for _, tree in trees do
 			if not tree.is_main and not tree.prunable and not shown[tree.path] then
 				local under = home and string.sub(tree.path, 1, #home + 1) == home .. "/"
 				table.insert(items, {
 					label = tree.branch or "Detached HEAD", icon = "branch", path = tree.path,
-					detail = if under then "~" .. string.sub(tree.path, #home + 1) else tree.path,
+					detail = if under then "~" .. string.sub(tree.path, #home + 1) else select(2, Remote.split(tree.path)),
 				})
 			end
 		end
@@ -1567,7 +1629,8 @@ end
 -- (in memory: after a reload, Tern picks the tab).
 local pageReturn = {}
 local function openNewWorktree(cx, project, parent)
-	if not requireLocal(cx) then return end
+	if project.host then report(cx, "Create it there with wt or git worktree, then add it from the project's menu.", "On another machine"); return end
+	goLocal(cx)
 	if parent and removing(parent.path) then report(cx, "This worktree is being deleted."); return end
 	local from = shownTab(cx)
 	for _, pane in cx.session:panes() do
@@ -1600,7 +1663,7 @@ local function closePage(cx, pane)
 			end
 		end
 		local layout = back and cx.session:layout(back)
-		local target = layout and firstLeaf(layout.root, slotPane)
+		local target = layout and firstLeaf(layout.root, slot(cx))
 		if target then cx.layout:focus(target) end
 	end
 	cx.layout:close(pane)
@@ -1921,7 +1984,7 @@ watchJob = function(id, job)
 		exit = function(result, cx)
 			if watchers[id] == watcher then watchers[id] = nil end
 			-- Killed (the job finished elsewhere) or gave up: the tick still checks.
-			if result.status ~= 0 or not cx or not localHost(cx) then return end
+			if result.status ~= 0 or not cx then return end
 			userAction("job check", checkJobs, cx)
 		end,
 	})
@@ -1994,7 +2057,7 @@ end
 
 -- Overseer Settings: focuses the Settings tab, or opens one.
 local function openSettings(cx)
-	if not requireLocal(cx) then return end
+	goLocal(cx)
 	local found = settingsPane(cx)
 	if found then cx.layout:focus(found.pane); return end
 	if not cx:new_block(SETTINGS_BLOCK, {}, "tab") then report(cx, "Couldn't open Overseer Settings.", "Settings") end
@@ -2045,7 +2108,9 @@ local TICKET_PROMPT = "Please read ticket %s to understand your task and ask any
 
 local function projectNames()
 	local names = {}
-	for _, project in Store.projects() do table.insert(names, project.name) end
+	for _, project in Store.projects() do
+		if not project.host then table.insert(names, project.name) end
+	end
 	if #names == 0 then return "No projects are registered in Overseer." end
 	return "Overseer projects: " .. table.concat(names, ", ") .. "."
 end
@@ -2059,7 +2124,7 @@ local function ticketProject(cx, wanted)
 	end
 	if type(wanted) ~= "string" then return nil, "project must be a string." end
 	for _, project in Store.projects() do
-		if string.lower(project.name) == string.lower(wanted) or project.path == wanted then return project end
+		if not project.host and (string.lower(project.name) == string.lower(wanted) or project.path == wanted) then return project end
 	end
 	return nil, "No project named '" .. wanted .. "'. " .. projectNames()
 end
@@ -2125,6 +2190,9 @@ local function openBranch(cx, value)
 	end)
 end
 
+-- What opens a terminal or a page on this machine, also from a session on another.
+local LOCAL_ACTIONS = { cleanup = true, visualize = true, ["delete-worktree"] = true }
+
 local function canvasAction(ev, cx)
 	if ev.act == "settings" then
 		openSettings(cx)
@@ -2145,8 +2213,9 @@ local function canvasAction(ev, cx)
 		awake.setMode(cx, "off")
 		return
 	end
-	if not requireLocal(cx) then return end
+	if LOCAL_ACTIONS[ev.act] then goLocal(cx) end
 	if ev.act == "add" then Picker.pickProject(cx)
+	elseif ev.act == "connect" then connectProject(cx, ev.value)
 	elseif ev.act == "refresh" then
 		refreshByHand(cx)
 	elseif ev.act == "collapse" then collapsed[ev.value] = not collapsed[ev.value]; redraw(cx)
@@ -2224,7 +2293,7 @@ for _, act in {
 	"cleanup", "cleanup-pick", "cleanup-folder",
 	"close-session", "delete-worktree", "confirm", "confirm-all", "cancel", "tab", "fold", "move-under", "make-top-level",
 	"make-lead", "create-child", "coordination-on", "coordination-off", "open-branch", "restore-project",
-	"toggle-awake", "awake-on", "awake-auto", "awake-off",
+	"toggle-awake", "awake-on", "awake-auto", "awake-off", "connect",
 } do CANVAS_ACTIONS[act] = true end
 
 -- Clicks only queue their work (see userAction): an overrun here would pause
@@ -2305,6 +2374,7 @@ local TICK_GAP_S = 60
 local lastTickAt = os.time()
 local tick
 local settingsRev = tern.kv.get("settings-rev")
+local hostsUp = nil
 
 local function scheduleTick()
 	budget.later("tick", TICK_MS, tick)
@@ -2337,8 +2407,18 @@ tick = function(cx)
 		reportGap(from, now, tern.now() - (pausedUntil.timer or -math.huge) < (now - from) * 1000)
 	end
 	separately("awake", awake.syncWindow)
-	if not cx or not localHost(cx) then return end
+	if not cx then return end
+	local here = localHost(cx)
 	watchListings()
+	-- A machine came or went: its projects say so, and one that came is listed.
+	local up = Remote.signature(cx)
+	if up ~= hostsUp then
+		hostsUp = up
+		for _, entry in cache do
+			if entry.remote then entry.nextAt = nil end
+		end
+		separately("hosts changed", refresh)
+	end
 	-- Settings changed (settings.luau bumps the rev): read Git config and the
 	-- listings again, and draw.
 	local rev = tern.kv.get("settings-rev")
@@ -2349,9 +2429,10 @@ tick = function(cx)
 			redraw(nextCx)
 		end)
 	end
-	if tern.kv.get("setup-request") ~= nil then separately("setup", runSetup) end
+	-- These open tabs on the shown host, so they wait for this one.
+	if here and tern.kv.get("setup-request") ~= nil then separately("setup", runSetup) end
 	separately("job check", checkJobs)
-	if Cleanup.running() then separately("clean up", Cleanup.pump) end
+	if here and Cleanup.running() then separately("clean up", Cleanup.pump) end
 	separately("creation progress", trackCreations)
 	-- In case an agent_state event was missed (see listAgents).
 	if Agents.due() then

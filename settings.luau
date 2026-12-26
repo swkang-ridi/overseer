@@ -387,7 +387,10 @@ end
 
 local function projectsSection(state)
 	local cards = {}
-	for _, project in projects() do table.insert(cards, projectCard(state, project)) end
+	for _, project in projects() do
+		-- Nothing to set for one on another machine: worktrees aren't created there.
+		if not project.host then table.insert(cards, projectCard(state, project)) end
+	end
 	if #cards == 0 then
 		table.insert(cards, ui.node("text", {
 			key = "none", spans = { ui.span("No projects yet. Add one with + in the Projects panel.", "muted") },

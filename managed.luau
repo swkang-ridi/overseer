@@ -48,8 +48,10 @@ end
 -- names projects, not repositories, so two projects of one name can't be told apart.
 local function createdBefore(project, projects)
 	local created, seen = {}, {}
+	-- Overseer creates none on another machine.
+	if project.host then return created end
 	for _, other in projects do
-		if other.id ~= project.id and other.name == project.name then return created end
+		if other.id ~= project.id and not other.host and other.name == project.name then return created end
 	end
 	for _, event in oplog.recent(200) do
 		local branch = event.branch

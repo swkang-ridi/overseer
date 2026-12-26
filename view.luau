@@ -367,6 +367,21 @@ end
 local function worktreeMenu(worktree)
 	if worktree.deleting or worktree.checking or worktree.creating then return {} end
 	local menu = {}
+	-- On another machine Overseer only looks (see remote.luau).
+	if worktree.remote then
+		table.insert(menu, { id = "rename", label = "Rename…", icon = "pen" })
+		if worktree.iceboxEnabled ~= false then
+			table.insert(menu, if worktree.iced
+				then { id = "icebox-remove", label = "Remove from Ice Box", icon = "box" }
+				else { id = "icebox-add", label = "Add to Ice Box", icon = "box" })
+		end
+		table.insert(menu, { id = "remove-worktree", label = "Remove from Projects", icon = "folder-minus" })
+		if worktree.session then
+			table.insert(menu, "-")
+			table.insert(menu, { id = "close-session", label = "Close session", icon = "x" })
+		end
+		return menu
+	end
 	if worktree.pr then table.insert(menu, { id = "visualize", label = "Visualize PR", icon = "merge" }) end
 	table.insert(menu, { id = "rename", label = "Rename…", icon = "pen" })
 	-- Only a top-level worktree owns sub-worktrees; the primary checkout owns none.
@@ -645,11 +660,11 @@ end
 
 local function projectNode(model, project)
 	local collapsed = model.collapsed and model.collapsed[project.id]
-	local menu = {
-		{ id = "add-worktree", label = "Add existing worktree…", icon = "folder-plus" },
-		{ id = "cleanup", label = "Clean up merged worktrees…", icon = "trash" },
-		{ id = "settings", label = "Project settings…", icon = "gear" },
-	}
+	local menu = { { id = "add-worktree", label = "Add existing worktree…", icon = "folder-plus" } }
+	if not project.host then
+		table.insert(menu, { id = "cleanup", label = "Clean up merged worktrees…", icon = "trash" })
+		table.insert(menu, { id = "settings", label = "Project settings…", icon = "gear" })
+	end
 	if project.coordinationKnown then
 		table.insert(menu, if project.coordination
 			then { id = "coordination-off", label = "Turn off agent coordination", icon = "message" }
@@ -673,7 +688,13 @@ local function projectNode(model, project)
 			}),
 			badge("count", tostring(project.total), "muted", plural(project.total, "worktree")),
 			ui.node("row", { key = "spacer", grow = 1 }, {}),
-			button("create", "", "create=" .. project.id, {
+			if project.host then ui.node("badge", {
+				key = "host", text = project.host .. (if project.offline then " · Offline" else ""),
+				tone = if project.offline then "warning" else "neutral",
+				title = if project.offline then "Not connected to " .. project.host .. ": this is how it was. Click to connect."
+					else "On " .. project.host .. ", over SSH",
+				actions = if project.offline then { click = "connect=" .. project.id } else nil,
+			}) else button("create", "", "create=" .. project.id, {
 				icon = "plus", variant = "quiet", size = "sm", title = "New worktree from " .. project.base,
 			}),
 		}),
@@ -712,7 +733,8 @@ local function projectNode(model, project)
 				end
 			end
 		end
-		if not project.loading and not project.error and #(project.worktrees or {}) == 0 and project.hiddenIced == 0 then
+		if not project.loading and not project.error and not project.offline
+			and #(project.worktrees or {}) == 0 and project.hiddenIced == 0 then
 			table.insert(children, ui.node("empty", {
 				key = "empty", variant = "inline", icon = "branch", text = "No worktrees here yet",
 			}, {
