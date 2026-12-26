@@ -466,19 +466,21 @@ local function worktreeNode(worktree, activePath)
 	if worktree.is_main then
 		table.insert(head, badge("primary", "Primary", "neutral"))
 	end
-	-- Folds what hangs under the row, its panes and sub-worktrees; the number
-	-- counts the sub-worktrees. The row's own mark covers its folded panes.
-	local count = #(worktree.children or {})
-	if count > 0 or #(worktree.tabs or {}) > 0 then
-		local toggle = (if worktree.folded then "Expand " else "Collapse ") .. label
+	-- Folds the worktree to its name: no second line, panes or sub-worktrees.
+	-- The number counts the sub-worktrees; the row's own mark covers its panes.
+	-- One being created keeps the line that says what setup is doing.
+	local folded = worktree.folded and not worktree.creating
+	if not worktree.creating then
+		local count = #(worktree.children or {})
+		local toggle = (if folded then "Expand " else "Collapse ") .. label
 		table.insert(head, ui.node("row", {
 			key = "fold", role = "overseer.fold",
 			title = toggle .. (if count > 0 then "\n" .. plural(count, "sub-worktree") else ""), aria = toggle,
 			actions = { click = "fold=" .. worktree.path },
 		}, {
-			ui.node("icon", { key = "chev", name = if worktree.folded then "chev-r" else "chev" }),
+			ui.node("icon", { key = "chev", name = if folded then "chev-r" else "chev" }),
 			if count > 0 then badge("count", tostring(count),
-				if worktree.folded then CHILD_TONES[worktree.childAgent] or "muted" else "muted") else nil,
+				if folded then CHILD_TONES[worktree.childAgent] or "muted" else "muted") else nil,
 		}))
 	end
 	-- Messages Overseer passed to this worktree's session since you last looked at it.
@@ -558,10 +560,10 @@ local function worktreeNode(worktree, activePath)
 		},
 	}, {
 		ui.node("row", { key = "head", role = "overseer.worktreeHead" }, head),
-		text("subtitle", subtitle, "overseer.worktreeSubtitle"),
+		if not folded then text("subtitle", subtitle, "overseer.worktreeSubtitle") else nil,
 	})
 	local children = { summary }
-	if not worktree.folded then appendTabs(children, worktree.tabs, active, click) end
+	if not folded then appendTabs(children, worktree.tabs, active, click) end
 	return ui.node("col", {
 		key = "w" .. safeKey(worktree.path), role = "overseer.worktree",
 		mark = if active then "active" else nil,
