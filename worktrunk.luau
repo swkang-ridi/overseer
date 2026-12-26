@@ -1054,15 +1054,155 @@ local function contained(path, commit, heads, done)
 	try(1, nil)
 end
 
+-- This user's programs that were started from a Tern block, run in one of the
+-- directories `$0` (one per line) or were given a path in one, a line each:
+-- pid, parent, running time, name, block, directory, command. A program keeps
+-- its block's TERN_PANE, also under nohup and in another directory. Without
+-- /proc only the commands tell.
+local PROGRAMS = [==[
+uid=$(id -u)
+all=$(ps -u "$uid" -o pid= | sed 's|^ *|/proc/|')
+cwds=$(find $all -maxdepth 1 -name cwd -printf '%h\t%l\n' 2>/dev/null)
+blocks=$(grep -aozHs '^TERN_PANE=[0-9]*' $(printf '%s\n' "$all" | sed 's|$|/environ|') | tr '\0' '\n')
+ps -u "$uid" -o pid=,ppid=,etime=,comm=,args= | awk -v dirs="$0" -v cwds="$cwds" -v blocks="$blocks" '
+function inside(path,   i) {
+	for (i = 1; i <= count; i++) if (path == dir[i] || index(path, dir[i] "/") == 1) return 1
+	return 0
+}
+function names(text,   i) {
+	for (i = 1; i <= count; i++) if (index(text, dir[i] "/")) return 1
+	return 0
+}
+BEGIN {
+	count = split(dirs, dir, "\n")
+	n = split(cwds, line, "\n")
+	for (i = 1; i <= n; i++) { split(line[i], part, "\t"); sub(".*/", "", part[1]); cwd[part[1]] = part[2] }
+	n = split(blocks, line, "\n")
+	for (i = 1; i <= n; i++) { split(line[i], part, "/"); block[part[3]] = substr(line[i], index(line[i], "=") + 1) }
+}
+{
+	pid = $1; head = $1 "\t" $2 "\t" $3 "\t" $4
+	for (i = 1; i <= 4; i++) sub(/^ *[^ ]+ */, "")
+	if (block[pid] != "" || inside(cwd[pid]) || names($0)) print head "\t" block[pid] "\t" cwd[pid] "\t" substr($0, 1, 300)
+}'
+]==]
+local AGENT_PROGRAMS = { claude = true, codex = true, omp = true, node = true, tern = true }
+local SHELLS = { sh = true, bash = true, zsh = true, fish = true, dash = true, tmux = true }
+-- What a shell or an agent runs for itself, such as to watch a log.
+local SMALL_PROGRAMS = {
+	git = true, ssh = true, sshd = true, ps = true, find = true, awk = true, gawk = true, mawk = true, sed = true, grep = true,
+	ugrep = true, rg = true, tail = true, sleep = true, cat = true, less = true, _ = true,
+}
+
+-- The seconds in ps's "[[days-]hours:]minutes:seconds".
+local function elapsed(text)
+	local days, rest = string.match(text, "^(%d+)%-(.+)$")
+	local seconds = 0
+	for part in string.gmatch(rest or text, "%d+") do seconds = seconds * 60 + tonumber(part) end
+	return seconds + (tonumber(days) or 0) * 86400
+end
+
+-- PROGRAMS' output as {[directory] = {{ pid, command, seconds }, …}}: what each
+-- worktree's session, or anything in its directory, has running besides shells
+-- and agents. Agents start their tools through a shell, so what one started
+-- itself (an MCP server) is part of it. A program's own children aren't listed.
+function M.parse_programs(text, dirs)
+	local function dirOf(value, anywhere)
+		local best = nil
+		for _, dir in dirs do
+			local at = string.find(value, dir .. "/", 1, true)
+			if (value == dir or at == 1 or (anywhere and at)) and (not best or #dir > #best) then best = dir end
+		end
+		return best
+	end
+	local programs, order, dirOfBlock = {}, {}, {}
+	for line in string.gmatch(text, "[^\n]+") do
+		local pid, parent, time, name, block, cwd, command = string.match(line, "^(%d+)\t(%d+)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t(.*)$")
+		if pid then
+			-- macOS gives the whole path, a login shell starts with "-", and Node
+			-- calls itself node-MainThread.
+			name = string.match(name, "([^/]*)$")
+			name = string.match(name, "^%-?([^%-%.:]+)") or name
+			programs[pid] = { pid = pid, parent = parent, name = name, block = block, cwd = cwd, command = command, seconds = elapsed(time) }
+			table.insert(order, programs[pid])
+			local dir = block ~= "" and (AGENT_PROGRAMS[name] or SHELLS[name]) and dirOf(cwd)
+			if dir then dirOfBlock[block] = dir end
+		end
+	end
+	local function helper(program, depth)
+		local parent = programs[program.parent]
+		if not parent or depth > 20 then return false end
+		return (AGENT_PROGRAMS[parent.name] and not SHELLS[program.name]) or helper(parent, depth + 1)
+	end
+	local function listed(program)
+		if AGENT_PROGRAMS[program.name] or SHELLS[program.name] or SMALL_PROGRAMS[program.name] or helper(program, 0) then return nil end
+		return dirOf(program.cwd) or dirOf(program.command, true) or dirOfBlock[program.block]
+	end
+	local found = {}
+	for _, program in order do
+		local dir = listed(program)
+		local parent, depth = programs[program.parent], 0
+		while dir and parent and depth <= 20 do
+			if listed(parent) then dir = nil end
+			parent, depth = programs[parent.parent], depth + 1
+		end
+		if dir then
+			found[dir] = found[dir] or {}
+			table.insert(found[dir], { pid = program.pid, command = program.command, seconds = program.seconds })
+		end
+	end
+	return found
+end
+
+-- What runs in or for the worktrees at `paths`, all on one other machine, such
+-- as a training started with nohup: done({[path] = {{ pid, command, seconds }, …}}, err, cx).
+function M.programs(paths, done)
+	local host, dirs = nil, {}
+	for _, path in paths do
+		local dir
+		host, dir = Remote.split(path)
+		table.insert(dirs, dir)
+	end
+	run(Remote.argv(host, { "sh", "-c", PROGRAMS, table.concat(dirs, "\n") }), function(result, err, cx)
+		if not result then done(nil, err, cx); return end
+		if result.status ~= 0 then done(nil, command_error("Cannot read what runs there", result), cx); return end
+		local found = {}
+		for dir, programs in M.parse_programs(result.stdout, dirs) do found[Remote.join(host, dir)] = programs end
+		done(found, nil, cx)
+	end)
+end
+
+-- Removes a worktree on another machine, where Overseer runs only Git: no
+-- Worktrunk hooks. Without `force` Git refuses one with changes; it always
+-- refuses a locked one. The branch stays. done(ok, err, cx).
+function M.remove_remote(project, worktree, force, done)
+	local host, repository = Remote.split(project.path)
+	local _, dir = Remote.split(worktree.path)
+	local argv = { "git", "-C", repository, "worktree", "remove" }
+	if force then table.insert(argv, "--force") end
+	table.insert(argv, "--")
+	table.insert(argv, dir)
+	-- Deleting a monorepo's files can take minutes on a slow disk.
+	M.spawn(Remote.argv(host, argv), { timeout_ms = 600000 }, function(result, cx, err)
+		if not result then done(false, err, cx)
+		elseif result.timed_out then done(false, "No answer after 10 minutes. Refresh Projects to see whether it's gone.", cx)
+		elseif string.find(result.stderr, "locked working tree", 1, true) then done(false, "It's locked: git worktree unlock.", cx)
+		elseif result.status ~= 0 then done(false, command_error("Git kept it", result), cx)
+		else done(true, nil, cx) end
+	end)
+end
+
 -- Deletes `branch` when a pull request into the project's base branch merged
 -- with all of its commits, which covers squash merges Git can't recognize.
--- done(deleted, cx); anything that can't be read keeps the branch.
+-- On another machine, where Worktrunk hasn't looked, also when the base branch
+-- has them all. done(deleted, cx); anything that can't be read keeps the branch.
 function M.delete_merged_branch(project, branch, done)
 	git(project.path, { "rev-parse", "--verify", "--quiet", "refs/heads/" .. branch }, function(tip, _err, cx)
 		if not tip or tip.status ~= 0 then done(false, cx); return end
 		M.merged_pull_requests(project, { branch }, function(merged, _merged_err, merged_cx)
 			local pr, heads = merged and merged[branch], {}
 			local base = string.gsub(project.base, "^origin/", "")
+			if project.host then heads = { "refs/remotes/origin/" .. base, "refs/heads/" .. base } end
 			for _, head in (if pr then pr.heads else {}) do
 				if pr.into[head] == base then table.insert(heads, head) end
 			end

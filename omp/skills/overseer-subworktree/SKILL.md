@@ -35,8 +35,8 @@ it's the shared base, not a task.
 **Sub-worktree**, from inside the current worktree (any subdirectory works):
 
 ```sh
-~/.omp/plugins/node_modules/overseer-omp/skills/overseer-subworktree/overseer-subworktree <branch> [--base <ref>] [--brief -] <<'EOF'
-<the brief, when you pass --brief ->
+~/.omp/plugins/node_modules/overseer-omp/skills/overseer-subworktree/overseer-subworktree <branch> [--base <ref>] --brief - <<'EOF'
+<the brief: see step 3>
 EOF
 ```
 
@@ -62,21 +62,39 @@ Either way:
 - Worktrunk's hooks run as usual and may ask for approval.
 - The last line of the sub-worktree script's output is the new worktree's path.
 
-## 3. Hand the sub-task to its own session (sub-worktrees)
+## 3. Give each sub-worktree its own session
 
-With `--brief -` (stdin) or `--brief <file>`, Overseer starts an omp session in
-the new worktree with your brief as its first prompt, so the sub-task runs in
-parallel while you keep going. That session knows nothing else, so write the
-brief as a handover:
+Hand over every sub-worktree you create with `--brief -` (stdin) or `--brief
+<file>`. Overseer then starts an omp session in it with your brief as the first
+prompt, so the user sees that sub-task's progress under its own worktree and
+can answer or steer it there. Don't have a sub-agent of yours work in it: that
+runs inside your session, and the worktree's row stays empty.
 
-- the task and what "done" means (e.g. a pull request against which base);
-- the context it needs: files, decisions already made, constraints;
-- what to leave alone, especially work in your worktree;
-- how to report: "when the PR is open, or if you're blocked, tell the parent
-  with the overseer_family tool (to: parent)".
+Leave the brief out, and work there yourself, only when:
 
-Without `--brief`, nothing starts; do the work yourself (`cd` there, or a
-sub-agent with that working directory).
+- the user asked you to do it in this session;
+- the change is a few minutes' work, or can't be told apart from what you're
+  doing here (you'd edit both together);
+- you're not in Tern (`TERN_PANE` is unset), so nothing would start it.
+
+The new session knows nothing else, so write the brief as a handover:
+
+- the task and what "done" means (e.g. a draft pull request against which base);
+- the context it needs: files, decisions already made, constraints, the user's
+  own wording where it matters;
+- what to leave alone, especially work in your worktree and what the other
+  sub-worktrees are doing. Settle names and interfaces they share before you
+  start them, and put the same text in each brief;
+- how to report, which depends on `git config --bool --get overseer.coordination`:
+  - `true`: "when the PR is open, or if you're blocked, tell the parent with the
+    overseer_family tool (to: parent)". Overseer also wakes you when that
+    session waits, fails or finishes with a PR;
+  - otherwise nothing reaches you: "finish with a summary of what you did, what
+    you checked and what's open". Look at the branch or its pull request
+    yourself when you need the result.
+
+Then tell the user which worktrees you started, and go on with your own part.
+You still own the whole: check that the parts fit together once they're done.
 
 ## Fixing one created the wrong way
 

@@ -2,6 +2,21 @@
 
 What changed in each Overseer release, newest first. Settings › Help & Diagnostics › Changelog shows the same.
 
+## 2.32.0 (2026-12-26)
+
+### Added
+
+- **Delete worktree** for worktrees on another machine. With uncommitted changes it lists them and asks, as here; it also lists programs still running in the worktree, such as a training started with `nohup`, before pulling the files from under them. **Delete merged branches** applies there too
+- **A job left running on another machine shows.** A worktree whose agent finished its turn but left a program running, such as a training started with `nohup`, has the working mark and **Running** until it ends. Its tooltip names the command and how long it has run
+
+### Changed
+
+- **Agents give each sub-worktree they create a session of its own**, started with a brief, instead of working there from their own session. You see each sub-task's progress under its worktree and can answer it there. They still work there themselves for small changes, or when you ask them to
+
+### Fixed
+
+- Sub-worktrees stay under their parent when it changes branch. They moved to the top level, as the link names the parent's branch
+
 ## 2.31.0 (2026-12-26)
 
 ### Removed

@@ -8,6 +8,7 @@ local oplog = require("./oplog")
 local windows = require("./windows")
 local Store = require("./store")
 local Agents = require("./agents")
+local Lineage = require("./lineage")
 
 -- The window's: the per-project cache, and functions that need its panel.
 local cache, findWorktree, redraw, report, lost
@@ -586,6 +587,7 @@ local function railsAfterSwitch(cx, project, entry)
 end
 
 local function railsAfterListing(cx, project, entry, previous)
+	Lineage.follow(project, entry, redraw)
 	noticeMoves(project, entry, previous)
 	-- `tern new session` opens on the shown host, and the brief is for this one.
 	if cx.hosts:current().kind == "local" then startBriefs(cx, project, entry) end
