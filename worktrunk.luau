@@ -293,6 +293,28 @@ function M.list(project, done)
 	end)
 end
 
+-- When each linked worktree was made: done({[path] = seconds}, err, cx). Git
+-- writes `commondir` once, as it adds the worktree; `gitdir` says where that is.
+local CREATED = [[
+for d in "$0"/worktrees/*/; do
+	[ -f "$d/commondir" ] && [ -f "$d/gitdir" ] || continue
+	printf '%s %s\n' "$(stat -c %Y "$d/commondir" 2>/dev/null || stat -f %m "$d/commondir")" "$(cat "$d/gitdir")"
+done
+]]
+function M.created(project, done)
+	local host, dir = Remote.split(project.id)
+	local argv = { "/bin/sh", "-c", CREATED, dir }
+	run(if host then Remote.argv(host, argv) else argv, function(result, err, cx)
+		if not result then done(nil, err, cx); return end
+		if result.status ~= 0 then done(nil, command_error("Cannot read when worktrees were made", result), cx); return end
+		local times = {}
+		for at, path in string.gmatch(result.stdout, "(%d+) ([^\n]+)/%.git\n") do
+			times[Remote.join(host, path)] = tonumber(at)
+		end
+		done(times, nil, cx)
+	end)
+end
+
 local function parse_status(stdout)
 	if stdout ~= "" and string.sub(stdout, -1) ~= "\0" then return nil end
 	local changes = { staged = false, modified = false, untracked = false, renamed = false, deleted = false }

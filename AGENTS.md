@@ -41,6 +41,7 @@ When debugging an overrun, read the log: `exceeded its budget; paused … hook="
 | `rails.luau` | Families of worktrees: who owns whom (`owners`), the overseer session (`leadOf`), the coordination relays (`tell`, `flushRails`, `onAgentChange`, `deliverMail`) and briefs (`startBriefs`). `init` gives it the window's cache and functions. |
 |`ended.luau`|When each agent last finished a turn (kv `agents-ended`), its short form (`label`), and reading it once from omp's session file for panes without a record (`backfill`).|
 |`orca.luau`|Agents another machine's Orca runs, for remote projects: reading them (`list`, `parse`), which worktrees they list (`recent`), their rows (`attach`) and opening one in Orca (`show`).|
+|`sort.luau`|The order of a project's worktrees (`order`) and its choices (`MODES`): by name, newest (`entry.created`, read by `wt.created` only for a project sorted by it) or last activity.|
 |`picker.luau`|Adding a project (`pickProject`): which machine, when Tern is connected to others, then the folder picker or that machine's repositories.|
 |`remote.luau`|Projects on another machine: `ssh://<destination>/<path>` paths (`split`, `join`), the ssh commands (`argv`), the Tern host a project is on (`find`, `connected`, `enter`) and how often one is listed (`listed`, `due`).|
 | `window.luau` | Model building (`model`), drawing (`draw`/`redraw`), the following panel (`slot`, `pin`, `follow`, `followSoon`, `togglePanel`), session binding (`ensureSession`, `openWorktree`), the New worktree page's tab and links (`openNewWorktree`, `closePage`, `createFromPage`), Rename's prompt, background jobs (`launchCreation`, `watchJob`, `checkJobs`, `jobFinished`), ticket links (`ticketOf`, `ticketFor`), Linear workspace lookup, Visualize PR (`visualizePr`: progress canvas, then the page in a browser block), the Carly export, hooks and the 750 ms `tick`. |
@@ -74,7 +75,7 @@ Tern's plugin KV (`~/Library/Application Support/Tern/plugin-data/overseer/kv.js
 
 | Key | Shape | Notes |
 |---|---|---|
-|`projects`|`[{id, name, path, base, linear?, host?}]`|`id` is the repository's shared Git directory, so linked checkouts dedupe. `linear` overrides the CLI workspace. `host = {name, address}` is the remote host it's on; its `id`, `path` and worktree paths are then `ssh://<name>/<path>`, in every record.|
+|`projects`|`[{id, name, path, base, linear?, host?, sort?}]`|`id` is the repository's shared Git directory, so linked checkouts dedupe. `linear` overrides the CLI workspace. `sort` is `"created"` or `"recent"` (none: by name). `host = {name, address}` is the remote host it's on; its `id`, `path` and worktree paths are then `ssh://<name>/<path>`, in every record.|
 | `worktree-names` | `{[projectId]: {[path]: name}}` | Display names. Removed when Overseer deletes the worktree, or when a refresh finds it gone. |
 | `sessions` | `{[path]: {id, host, project}}` | Worktree → Tern session binding. A refresh drops bindings of gone worktrees whose session is closed. |
 | `icebox` | `{[projectId]: {[path]: true}}` | Parked worktrees. `show-icebox` is the header toggle. |
@@ -214,6 +215,7 @@ A tab you named keeps that name in its row, unless it is split; then each row ha
 | **Add existing worktree…** | Lists a worktree made outside Overseer, picked from the ones the panel doesn't show |
 | **Clean up merged worktrees…** | Lists the worktrees whose work is done, by folder and with their size, and deletes the ones you tick. Includes worktrees made outside Overseer. Listed: the branch has a merged pull request with all of its commits and none open, no uncommitted or untracked files, no open session, no program running in the directory, not locked. **.env** marks one with an ignored `.env` file, which would be lost |
 | **Project settings…** | Opens Settings: the project's base branch (where new worktrees start from), Linear workspace (where ticket links point) and agent coordination |
+|**Sort by name** · **newest** · **last activity**|The order of the project's worktrees; sessions keep their place in theirs. Name: the one the row shows. Newest: the one made last on top. Last activity: agents at work or waiting first, then the most recently finished, a sub-worktree's counting for its owner too. The primary checkout stays on top, creations in progress next and the Ice Box last|
 | **Remove project…** | Stops showing it. The repository, worktrees and sessions stay, and adding it again brings back its names and Ice Box. **Undo** on its notification puts it back right away. |
 
 On an agent's row, **Make overseer session** picks which of a worktree's agents gets Overseer's messages.

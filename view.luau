@@ -1,4 +1,5 @@
 local Ended = require("./ended")
+local Sort = require("./sort")
 
 local View = {}
 
@@ -686,6 +687,10 @@ local function projectNode(model, project)
 		table.insert(menu, if project.coordination
 			then { id = "coordination-off", label = "Turn off agent coordination", icon = "message" }
 			else { id = "coordination-on", label = "Turn on agent coordination…", icon = "message" })
+	end
+	table.insert(menu, "-")
+	for _, choice in Sort.MODES do
+		table.insert(menu, { id = choice.id, label = choice.label, icon = if project.sort == choice.mode then "check" else nil })
 	end
 	table.insert(menu, "-")
 	table.insert(menu, { id = "remove-project", label = "Remove project…", icon = "folder-minus" })

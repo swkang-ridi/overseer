@@ -90,7 +90,7 @@ function M.attach(item, handoff, rank)
 	for _, agent in handoff.agents do
 		table.insert(item.tabs, {
 			orca = agent.key, name = agent.name, agent = agent.state,
-			ended = if agent.at then Ended.label(now - agent.at) else nil,
+			at = agent.at, ended = if agent.at then Ended.label(now - agent.at) else nil,
 			endedAt = if agent.at then os.date("%b %d %H:%M", agent.at) else nil,
 		})
 		if agent.state and (rank[agent.state] or 0) > (rank[item.agent] or 0) then item.agent = agent.state end
