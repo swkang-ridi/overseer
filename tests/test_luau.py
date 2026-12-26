@@ -33,7 +33,9 @@ OPLOG = 'local stub = require("./stub")\nreturn { recent = function() return stu
 ORCA_WORKTRUNK = """
 local stub = require("./stub")
 stub.runs = {}
+stub.lines = {}
 stub.tern.json = { decode = function(value)
+	value = stub.lines[value] or value
 	if type(value) ~= "table" then error("not JSON") end
 	return value
 end }
@@ -98,6 +100,9 @@ class LuauTests(unittest.TestCase):
     def test_orca(self):
         self.run_tests("orca", worktrunk=ORCA_WORKTRUNK, remote=(ROOT / "remote.luau").read_text(),
                        ended=(ROOT / "ended.luau").read_text())
+
+    def test_conversation(self):
+        self.run_tests("conversation", orca="return {}\n", store="return {}\n", budget="return {}\n")
 
     def test_sort(self):
         self.run_tests("sort")
