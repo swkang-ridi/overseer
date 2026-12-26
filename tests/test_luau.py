@@ -36,6 +36,19 @@ return {
 }
 """
 
+LINEAGE_WORKTRUNK = """
+local stub = require("./stub")
+stub.sets, stub.held = {}, {}
+stub.tern.log = { warn = function() end }
+return { PARENT_KEY = "overseer-parent", set_var = function(_project, branch, _key, value, done)
+	local function answer()
+		if not stub.fail then table.insert(stub.sets, branch .. "=" .. value) end
+		done(not stub.fail, "locked", "cx")
+	end
+	if stub.hold then table.insert(stub.held, answer) else answer() end
+end }
+"""
+
 
 def run(*args, cwd=ROOT):
     # Not skipped when missing: an unchecked source can stop the plugin loading.
@@ -88,6 +101,9 @@ class LuauTests(unittest.TestCase):
     def test_adopt(self):
         self.run_tests("adopt", remote=(ROOT / "remote.luau").read_text(), agents=ADOPT_AGENTS, managed="return {}\n", oplog="return {}\n",
                        store='local tern = require("./stub").tern\n' + (ROOT / "store.luau").read_text())
+
+    def test_lineage(self):
+        self.run_tests("lineage", worktrunk=LINEAGE_WORKTRUNK, oplog="return { write = function() end }\n")
 
     def test_sort(self):
         self.run_tests("sort")

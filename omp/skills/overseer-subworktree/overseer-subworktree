@@ -96,5 +96,7 @@ if [ -n "$brief" ]; then
     esac
     printf '%s\n' "$brief" > "$git_dir/overseer-brief.md"
     printf 'Overseer will start an omp session there with your brief.\n'
+else
+    printf 'No brief, so no session starts there.\n'
 fi
 printf 'Created %s under %s\n%s\n' "$branch" "$parent_branch" "$path"
