@@ -2,6 +2,12 @@
 
 What changed in each Overseer release, newest first. Settings › Help & Diagnostics › Changelog shows the same.
 
+## 2.24.0 (2026-12-26)
+
+### Added
+
+- A session's row shows how long ago its agent last finished: **5m**, **2h**, **5d**. Hover it for the date and time. omp sessions from before this version have it too, read from their session files
+
 ## 2.23.0 (2026-12-26)
 
 ### Added

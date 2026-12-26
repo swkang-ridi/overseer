@@ -76,6 +76,9 @@ class LuauTests(unittest.TestCase):
     def test_worktrunk(self):
         self.run_tests("worktrunk", budget="return {}\n", remote=(ROOT / "remote.luau").read_text())
 
+    def test_ended(self):
+        self.run_tests("ended")
+
     def test_remote(self):
         self.run_tests("remote")
 

@@ -81,6 +81,7 @@ That's it. Tern downloads Overseer into its own plugins folder and loads it; no 
 | ? in an amber circle | Agent waiting for you |
 | ✓ in a green · ! in a red circle | Agent finished · failed while you were away |
 | ○ hollow | No session yet |
+| 5m · 2h · 5d | How long ago the session's agent last finished |
 | **✱** amber | Uncommitted changes |
 | **▾ 3** | Three sub-worktrees (click to fold) |
 | **Creating** | Setup running; **Needs you?** if it's asking something |

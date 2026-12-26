@@ -14,6 +14,7 @@ local Rails = require("./rails")
 local Picker = require("./picker")
 local Managed = require("./managed")
 local Remote = require("./remote")
+local Ended = require("./ended")
 
 local cache = {}
 -- Helper liveness probes: job id -> true while `kill -0` runs; dead[id] once it failed.
@@ -2438,6 +2439,7 @@ tick = function(cx)
 	if Agents.due() then
 		separately("agents", function(nextCx)
 			Agents.listAgents(nextCx, nextCx.session:panes())
+			Ended.backfill(Agents.sessionFiles(), wt.spawn, redraw)
 			redraw(nextCx)
 		end)
 	end
@@ -2521,6 +2523,10 @@ tern.on("agent_state", function(ev, _cx)
 			if cx then Rails.onAgentChange(cx, ev.pane, if ev.new == "working" then "working" else "waiting") end
 		end)
 	end
+	-- agent_finished leaves out a turn that ends while a prompt waits.
+	if (ev.old == "working" or ev.old == "waiting_input") and (ev.new == "idle" or ev.new == "exited") then
+		separately("agent ended", function(cx) if cx then Ended.finished(cx, ev.pane) end end)
+	end
 	if ev.old == nil or ev.new == "exited" then
 		separately("rails leads", function(cx) if cx then Rails.syncAllLeads(cx) end end)
 	end
@@ -2532,6 +2538,7 @@ end)
 -- A turn that ends out of sight leaves a done or failed mark until you look.
 tern.on("agent_finished", function(ev, _cx)
 	if ev.result == "done" or ev.result == "failed" then
+		separately("agent ended", function(cx) if cx then Ended.finished(cx, ev.pane) end end)
 		separately("agent finished", function(cx)
 			local info = cx.session:pane(ev.pane)
 			if info and info.tab ~= shownTab(cx) then Agents.setFinished(ev.pane, ev.result) end

@@ -1,3 +1,5 @@
+local Ended = require("./ended")
+
 local View = {}
 
 -- The panel's nodes are built here as the plain `{k, p, c}` tables tern.ui's
@@ -275,6 +277,11 @@ local function appendTabs(children, tabs, active, click)
 			dot("dot", if agent then agent.tabRole elseif tab.busy then "overseer.dotTabBusy" else "overseer.dotTab"),
 			text("name", shortTabName(tab.name), "overseer.tabName", { grow = 1 }),
 		}
+		if tab.ended then
+			table.insert(tabChildren, text("ended", tab.ended, "overseer.tabEnded", {
+				basis = "content", title = "Last finished " .. tab.endedAt,
+			}))
+		end
 		-- State labels keep their width (`basis = "content"`): a long name truncates instead.
 		if agent and agent.label then
 			table.insert(tabChildren, badge("state", agent.label, agent.labelTone))
@@ -836,23 +843,9 @@ end
 -- { at, op, event, project?, branch?, path?, detail?, seconds?, warnings? }.
 local TROUBLE = { failed = true, ["needs-you"] = true, undeliverable = true, unreadable = true }
 
--- Seconds since 1970 of an ISO "…Z" time, in plain arithmetic: os.time would
--- read the fields as local time.
-local function epochOf(at)
-	local y, m, d, hh, mm, ss = string.match(at or "", "^(%d+)-(%d+)-(%d+)T(%d+):(%d+):(%d+)Z$")
-	if not y then return nil end
-	local year, month = tonumber(y), tonumber(m)
-	if month <= 2 then year -= 1 end
-	local era = year // 400
-	local yoe = year - era * 400
-	local doy = (153 * ((month + 9) % 12) + 2) // 5 + tonumber(d) - 1
-	local days = era * 146097 + yoe * 365 + yoe // 4 - yoe // 100 + doy - 719468
-	return days * 86400 + tonumber(hh) * 3600 + tonumber(mm) * 60 + tonumber(ss)
-end
-
 -- Local time: the clock for today's entries, the date too for older ones.
 local function logTime(at)
-	local epoch = epochOf(at)
+	local epoch = Ended.epoch(at)
 	if not epoch then return tostring(at or "") end
 	return os.date(if os.date("%Y-%m-%d", epoch) == os.date("%Y-%m-%d") then "%H:%M:%S" else "%b %d %H:%M", epoch)
 end

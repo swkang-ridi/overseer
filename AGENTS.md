@@ -39,6 +39,7 @@ When debugging an overrun, read the log: `exceeded its budget; paused … hook="
 | `store.luau` | Reading Overseer's kv records: `records`, the project registry (`projects`, `projectById`) and session bindings (`boundSession`). |
 | `agents.luau` | Agents and panes in this window: their states (`agentActivity`, `listAgents`, `setState`) and a worktree's rows (`tabRows`). |
 | `rails.luau` | Families of worktrees: who owns whom (`owners`), the overseer session (`leadOf`), the coordination relays (`tell`, `flushRails`, `onAgentChange`, `deliverMail`) and briefs (`startBriefs`). `init` gives it the window's cache and functions. |
+|`ended.luau`|When each agent last finished a turn (kv `agents-ended`), its short form (`label`), and reading it once from omp's session file for panes without a record (`backfill`).|
 |`picker.luau`|Adding a project (`pickProject`): which machine, when Tern is connected to others, then the folder picker or that machine's repositories.|
 |`remote.luau`|Projects on another machine: `ssh://<destination>/<path>` paths (`split`, `join`), the ssh commands (`argv`), the Tern host a project is on (`find`, `connected`, `enter`) and how often one is listed (`listed`, `due`).|
 | `window.luau` | Model building (`model`), drawing (`draw`/`redraw`), the following panel (`slot`, `pin`, `follow`, `followSoon`, `togglePanel`), session binding (`ensureSession`, `openWorktree`), the New worktree page's tab and links (`openNewWorktree`, `closePage`, `createFromPage`), Rename's prompt, background jobs (`launchCreation`, `watchJob`, `checkJobs`, `jobFinished`), ticket links (`ticketOf`, `ticketFor`), Linear workspace lookup, Visualize PR (`visualizePr`: progress canvas, then the page in a browser block), the Carly export, hooks and the 750 ms `tick`. |
@@ -80,6 +81,7 @@ Tern's plugin KV (`~/Library/Application Support/Tern/plugin-data/overseer/kv.js
 | `jobs` | `{[id]: {kind = "create" \| "remove", project, receipt, pane, …}}` | Running creations and deletions; creations also carry `branch`, `displayName?`, `parent?` (the branch a sub-worktree goes under), `source?` (`"branch"` or `"pr"`; none for a new branch), `track?` (the remote branch an existing branch's local one is made from), `pr?` (the pull request's number) and `agentPrompt?`. Persisted so a plugin reload doesn't lose them. |
 | `panel-open`, `panel-share` | `boolean`, `number` | Whether you want the Projects panel shown (the shortcut sets it), and its width as a share of the tab. |
 | `agents-finished` | `{[paneId]: "done" \| "failed"}` | Agent turns that ended while their tab wasn't shown. Cleared when the tab is shown, the agent starts again, or the pane closes. |
+|`agents-ended`|`{[paneId]: seconds}`|When each pane's agent last finished a turn, shown on its row while it isn't working or waiting. Kept across restarts; dropped after 30 days once the pane is gone.|
 | `rails` | `{queue, unread, sentAt, checkin, told}` | Coordination relays; see [Flows](#flows). |
 | `coordination-migrated` | `{[projectId]: true}` | Repositories already settled by the 2.4.0 opt-in migration (or switched by hand), so it runs once each. |
 | `agent-panes` | `{["w" .. windowKey]: {at, panes = {[paneId]: worktreePath}}}` | Each window's running agents, published every minute and on agent start/exit, so other windows leave alone a lead or brief one of them holds. Records older than 330 s count as gone. |
@@ -186,6 +188,7 @@ The panel stays on the left of whichever tab you're looking at, across every ses
 | 🧊 | Parked in the Ice Box |
 | **Working** · **Waiting** on a pane's row | That pane's agent is working · is waiting for your answer |
 | **Done** · **Failed** on a pane's row | That pane's agent turn ended while you were elsewhere |
+|**5m** · **2h** · **5d** on a pane's row|How long ago that pane's agent last finished (hover for the time). Not shown while it works or waits|
 | **Overseer** on a pane's row | The session Overseer's [coordination](#coordination) messages go to (coordination on) |
 
 A tab you named keeps that name in its row, unless it is split; then each row has its pane's title. Names leave out what the row already says: a GitHub pull request tab reads `#123 <title>`, without its author and repository. Hover a pane's row for its full name.
