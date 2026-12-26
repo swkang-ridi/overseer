@@ -1,5 +1,6 @@
 local Ended = require("./ended")
 local Sort = require("./sort")
+local Ended = require("./ended")
 
 local View = {}
 
@@ -124,6 +125,10 @@ local AGENT_STATUS = {
 		role = "overseer.dotAgent", title = "Agent working",
 		tabRole = "overseer.dotTabAgent", label = "Working", labelTone = "accent",
 	},
+	running = {
+		role = "overseer.dotAgent", title = "A program it started is running",
+		tabRole = "overseer.dotTabAgent", label = "Running", labelTone = "accent",
+	},
 }
 
 -- Confirm strips: a destructive one is error-toned with a danger button; a
@@ -169,7 +174,7 @@ local CONFIRMATIONS = {
 }
 
 -- A folded parent's sub-worktree badge takes the tone of the agent that most needs you.
-local CHILD_TONES = { waiting = "warning", failed = "error", done = "success", working = "accent" }
+local CHILD_TONES = { waiting = "warning", failed = "error", done = "success", working = "accent", running = "accent" }
 
 local function dot(key, role)
 	return ui.el("div", { key = key, role = role })
@@ -250,6 +255,10 @@ local function details(worktree, branch)
 		table.insert(lines, "Session: " .. plural(panes, "pane") .. (if agent then " · " .. string.lower(agent.title) else ""))
 	else
 		table.insert(lines, "No session · click to open")
+	end
+	for index, program in worktree.programs or {} do
+		if index > 3 then table.insert(lines, "… and " .. plural(#worktree.programs - 3, "more program")); break end
+		table.insert(lines, "Running · " .. Ended.label(program.seconds) .. " · " .. string.sub(program.command, 1, 80))
 	end
 	if worktree.iced then table.insert(lines, "In the Ice Box") end
 	return table.concat(lines, "\n")

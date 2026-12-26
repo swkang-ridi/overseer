@@ -42,7 +42,8 @@ end
 
 -- Which state shows when a tab or session holds agents in several: the one
 -- that most needs you.
-local AGENT_RANK = { waiting = 4, failed = 3, done = 2, working = 1 }
+-- "running": idle, but a program it started still runs (another machine's only).
+local AGENT_RANK = { waiting = 4, failed = 3, done = 2, working = 1, running = 1 }
 
 -- Agent activity in this window, per session id (as a string) and per
 -- pane id: "waiting" (it asked you something), "failed" or "done"

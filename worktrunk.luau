@@ -1054,43 +1054,121 @@ local function contained(path, commit, heads, done)
 	try(1, nil)
 end
 
--- Lines of `pid name command` for this user's programs that run in the
--- directory `$0` or were given a path in it, on a machine with /proc.
+-- This user's programs that were started from a Tern block, run in one of the
+-- directories `$0` (one per line) or were given a path in one, a line each:
+-- pid, parent, running time, name, block, directory, command. A program keeps
+-- its block's TERN_PANE, also under nohup and in another directory. Without
+-- /proc only the commands tell.
 local PROGRAMS = [==[
-ps -u "$(id -u)" -o pid=,comm=,args= | {
-	cwds=$(find /proc -maxdepth 2 -name cwd -printf '%h\t%l\n' 2>/dev/null)
-	awk -v d="$0" -v cwds="$cwds" 'BEGIN {
-		n = split(cwds, line, "\n")
-		for (i = 1; i <= n; i++) {
-			split(line[i], part, "\t")
-			if (part[2] == d || index(part[2], d "/") == 1) { sub(".*/", "", part[1]); here[part[1]] = 1 }
-		}
-	}
-	$1 in here || index($0, d "/") { print }'
+uid=$(id -u)
+all=$(ps -u "$uid" -o pid= | sed 's|^ *|/proc/|')
+cwds=$(find $all -maxdepth 1 -name cwd -printf '%h\t%l\n' 2>/dev/null)
+blocks=$(grep -aozHs '^TERN_PANE=[0-9]*' $(printf '%s\n' "$all" | sed 's|$|/environ|') | tr '\0' '\n')
+ps -u "$uid" -o pid=,ppid=,etime=,comm=,args= | awk -v dirs="$0" -v cwds="$cwds" -v blocks="$blocks" '
+function inside(path,   i) {
+	for (i = 1; i <= count; i++) if (path == dir[i] || index(path, dir[i] "/") == 1) return 1
+	return 0
 }
+function names(text,   i) {
+	for (i = 1; i <= count; i++) if (index(text, dir[i] "/")) return 1
+	return 0
+}
+BEGIN {
+	count = split(dirs, dir, "\n")
+	n = split(cwds, line, "\n")
+	for (i = 1; i <= n; i++) { split(line[i], part, "\t"); sub(".*/", "", part[1]); cwd[part[1]] = part[2] }
+	n = split(blocks, line, "\n")
+	for (i = 1; i <= n; i++) { split(line[i], part, "/"); block[part[3]] = substr(line[i], index(line[i], "=") + 1) }
+}
+{
+	pid = $1; head = $1 "\t" $2 "\t" $3 "\t" $4
+	for (i = 1; i <= 4; i++) sub(/^ *[^ ]+ */, "")
+	if (block[pid] != "" || inside(cwd[pid]) || names($0)) print head "\t" block[pid] "\t" cwd[pid] "\t" substr($0, 1, 300)
+}'
 ]==]
--- The session's own: its shells and agents end with it.
-local SESSION_PROGRAMS = {
-	sh = true, bash = true, zsh = true, fish = true, dash = true, tmux = true, tern = true, claude = true, codex = true,
-	omp = true, node = true, git = true, ssh = true, sshd = true, ps = true, find = true, awk = true, gawk = true, mawk = true,
+local AGENT_PROGRAMS = { claude = true, codex = true, omp = true, node = true, tern = true }
+local SHELLS = { sh = true, bash = true, zsh = true, fish = true, dash = true, tmux = true }
+-- What a shell or an agent runs for itself, such as to watch a log.
+local SMALL_PROGRAMS = {
+	git = true, ssh = true, sshd = true, ps = true, find = true, awk = true, gawk = true, mawk = true, sed = true, grep = true,
+	ugrep = true, rg = true, tail = true, sleep = true, cat = true, less = true, _ = true,
 }
-function M.parse_programs(text)
-	local programs = {}
-	for pid, name, command in string.gmatch(text, "%s*(%d+)%s+(%S+)%s+([^\n]*)\n") do
-		-- macOS gives the whole path, and a login shell starts with "-".
-		if not SESSION_PROGRAMS[string.match(name, "([^/%-][^/]*)$") or name] then table.insert(programs, { pid = pid, command = command }) end
-	end
-	return programs
+
+-- The seconds in ps's "[[days-]hours:]minutes:seconds".
+local function elapsed(text)
+	local days, rest = string.match(text, "^(%d+)%-(.+)$")
+	local seconds = 0
+	for part in string.gmatch(rest or text, "%d+") do seconds = seconds * 60 + tonumber(part) end
+	return seconds + (tonumber(days) or 0) * 86400
 end
 
--- What else runs in a worktree on another machine, such as a training started
--- with nohup: done({{ pid, command }, …}, err, cx).
-function M.programs_in(path, done)
-	local host, dir = Remote.split(path)
-	run(Remote.argv(host, { "sh", "-c", PROGRAMS, dir }), function(result, err, cx)
-		if not result then done(nil, err, cx)
-		elseif result.status ~= 0 then done(nil, command_error("Cannot read what runs in the worktree", result), cx)
-		else done(M.parse_programs(result.stdout), nil, cx) end
+-- PROGRAMS' output as {[directory] = {{ pid, command, seconds }, …}}: what each
+-- worktree's session, or anything in its directory, has running besides shells
+-- and agents. Agents start their tools through a shell, so what one started
+-- itself (an MCP server) is part of it. A program's own children aren't listed.
+function M.parse_programs(text, dirs)
+	local function dirOf(value, anywhere)
+		local best = nil
+		for _, dir in dirs do
+			local at = string.find(value, dir .. "/", 1, true)
+			if (value == dir or at == 1 or (anywhere and at)) and (not best or #dir > #best) then best = dir end
+		end
+		return best
+	end
+	local programs, order, dirOfBlock = {}, {}, {}
+	for line in string.gmatch(text, "[^\n]+") do
+		local pid, parent, time, name, block, cwd, command = string.match(line, "^(%d+)\t(%d+)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t(.*)$")
+		if pid then
+			-- macOS gives the whole path, a login shell starts with "-", and Node
+			-- calls itself node-MainThread.
+			name = string.match(name, "([^/]*)$")
+			name = string.match(name, "^%-?([^%-%.:]+)") or name
+			programs[pid] = { pid = pid, parent = parent, name = name, block = block, cwd = cwd, command = command, seconds = elapsed(time) }
+			table.insert(order, programs[pid])
+			local dir = block ~= "" and (AGENT_PROGRAMS[name] or SHELLS[name]) and dirOf(cwd)
+			if dir then dirOfBlock[block] = dir end
+		end
+	end
+	local function helper(program, depth)
+		local parent = programs[program.parent]
+		if not parent or depth > 20 then return false end
+		return (AGENT_PROGRAMS[parent.name] and not SHELLS[program.name]) or helper(parent, depth + 1)
+	end
+	local function listed(program)
+		if AGENT_PROGRAMS[program.name] or SHELLS[program.name] or SMALL_PROGRAMS[program.name] or helper(program, 0) then return nil end
+		return dirOf(program.cwd) or dirOf(program.command, true) or dirOfBlock[program.block]
+	end
+	local found = {}
+	for _, program in order do
+		local dir = listed(program)
+		local parent, depth = programs[program.parent], 0
+		while dir and parent and depth <= 20 do
+			if listed(parent) then dir = nil end
+			parent, depth = programs[parent.parent], depth + 1
+		end
+		if dir then
+			found[dir] = found[dir] or {}
+			table.insert(found[dir], { pid = program.pid, command = program.command, seconds = program.seconds })
+		end
+	end
+	return found
+end
+
+-- What runs in or for the worktrees at `paths`, all on one other machine, such
+-- as a training started with nohup: done({[path] = {{ pid, command, seconds }, …}}, err, cx).
+function M.programs(paths, done)
+	local host, dirs = nil, {}
+	for _, path in paths do
+		local dir
+		host, dir = Remote.split(path)
+		table.insert(dirs, dir)
+	end
+	run(Remote.argv(host, { "sh", "-c", PROGRAMS, table.concat(dirs, "\n") }), function(result, err, cx)
+		if not result then done(nil, err, cx); return end
+		if result.status ~= 0 then done(nil, command_error("Cannot read what runs there", result), cx); return end
+		local found = {}
+		for dir, programs in M.parse_programs(result.stdout, dirs) do found[Remote.join(host, dir)] = programs end
+		done(found, nil, cx)
 	end)
 end
 

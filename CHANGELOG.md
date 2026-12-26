@@ -7,6 +7,7 @@ What changed in each Overseer release, newest first. Settings › Help & Diagnos
 ### Added
 
 - **Delete worktree** for worktrees on another machine. With uncommitted changes it lists them and asks, as here; it also lists programs still running in the worktree, such as a training started with `nohup`, before pulling the files from under them. **Delete merged branches** applies there too
+- **A job left running on another machine shows.** A worktree whose agent finished its turn but left a program running, such as a training started with `nohup`, has the working mark and **Running** until it ends. Its tooltip names the command and how long it has run
 
 ### Changed
 

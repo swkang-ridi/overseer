@@ -112,7 +112,7 @@ Turn on **agent coordination** from a project's right-click menu and their agent
 
 Connect Tern to the machine (**Add remote host…**), then add a repository there with **+** in the panel's header. Add its worktrees with **Add existing worktree…** on the project's menu; clicking one opens a session on that machine. Overseer reads them over `ssh`, so `ssh <host>` has to work without asking for a password. The machine needs only `git`. **Delete worktree** works there too; it asks first when a program still runs in the worktree, such as a training started with `nohup`. Create worktrees there yourself for now.
 
-Work handed off to that machine's Tern shows by itself too: start a session there with an agent in a worktree of the project, for example `tern new session --cwd <worktree> -- claude`, and the worktree appears with that session, whatever its agent is doing.
+Work handed off to that machine's Tern shows by itself too: start a session there with an agent in a worktree of the project, for example `tern new session --cwd <worktree> -- claude`, and the worktree appears with that session, whatever its agent is doing. A training or other job an agent left running there, also with `nohup`, keeps the worktree marked **Running** until it ends; hover the row to see the command.
 
 ## Visualize a PR
 

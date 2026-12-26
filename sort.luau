@@ -21,7 +21,7 @@ function M.order(items, ownerOf, mode, created)
 			at = created and created[item.path] or 0
 		elseif mode == "recent" then
 			-- An agent at work, or asking, is active now.
-			if item.agent == "working" or item.agent == "waiting" then at = math.huge end
+			if item.agent == "working" or item.agent == "waiting" or item.agent == "running" then at = math.huge end
 			for _, tab in item.tabs do at = math.max(at, tab.at or 0) end
 		end
 		keys[item.path] = {

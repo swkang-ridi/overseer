@@ -34,19 +34,35 @@ same(links.parents, { ["fix/a.b"] = "feature/task" })
 same(links.leads, { ["feature/task"] = "42" })
 same(Worktrunk.parse_links("").parents, {})
 
--- What runs in a worktree on another machine, without its session's own.
-local programs = Worktrunk.parse_programs(table.concat({
-	"    812 zsh             /usr/bin/zsh -l",
-	"   9001 claude          claude --dangerously-skip-permissions",
-	"    813 -zsh            -zsh",
-	"    814 /bin/zsh        /bin/zsh -l",
-	"  31337 python          python train.py --day 3",
-	"  31338 pt_data_worker  python train.py --day 3",
+-- What runs for a worktree on another machine. Block 7 is /w/task's session: its
+-- agent started a training with nohup in /data, watches its log, and has an MCP
+-- server; block 8's agent is idle; the last one runs in a worktree by itself.
+local TASK, IDLE = "/w/task", "/w/task-2"
+local found = Worktrunk.parse_programs(table.concat({
+	"10\t1\t02:00\ttern\t7\t/w/task\ttern acp claude",
+	"11\t10\t02:00\tnode-MainThread\t7\t/w/task\tnode claude-agent-acp",
+	"12\t11\t02:00\tclaude\t7\t/w/task\tclaude --output-format stream-json",
+	"13\t12\t02:00\tuv\t7\t/w/task\tuv run mcp-server",
+	"14\t13\t02:00\tpython3.12\t7\t/w/task\tpython mcp-server",
+	"15\t12\t00:40\tzsh\t7\t/w/task\tzsh -c tail",
+	"16\t15\t00:40\ttail\t7\t/w/task\ttail -F /data/run.log",
+	"20\t1\t1-02:03:04\tpython\t7\t/data\tpython driver.py",
+	"21\t20\t10:00\tpython\t7\t/data\tpython train.py --day 3",
+	"22\t21\t10:00\tpt_data_worker\t7\t/data\tpython train.py --day 3",
+	"30\t1\t05:00\t-zsh\t8\t/w/task-2\t-zsh",
+	"31\t30\t05:00\tomp\t8\t/w/task-2\tomp",
+	"40\t1\t05:00\t/usr/bin/make\t\t/w/task-2/sub\tmake all",
+	"41\t1\t05:00\tpython\t9\t/data\tpython other.py",
 	"",
-}, "\n"))
-assert(#programs == 2, "the shell and the agent aren't listed")
-assert(programs[1].pid == "31337" and programs[1].command == "python train.py --day 3", programs[1].command)
-assert(#Worktrunk.parse_programs("") == 0)
+}, "\n"), { TASK, IDLE })
+assert(#found[TASK] == 1, "one training, not its workers, the log or the MCP server")
+assert(found[TASK][1].pid == "20" and found[TASK][1].command == "python driver.py", found[TASK][1].command)
+assert(found[TASK][1].seconds == 93784, tostring(found[TASK][1].seconds))
+assert(#found[IDLE] == 1 and found[IDLE][1].command == "make all", "only what runs in it")
+-- The agent's own tools go through a shell.
+found = Worktrunk.parse_programs("12\t1\t02:00\tclaude\t7\t/w/task\tclaude\n15\t12\t00:40\tzsh\t7\t/w/task\tzsh -c\n16\t15\t00:40\tpython\t7\t/w/task\tpython fit.py\n", { TASK })
+assert(found[TASK][1].command == "python fit.py")
+assert(next(Worktrunk.parse_programs("", { TASK })) == nil)
 
 -- Only a branch whose pull requests are all done, one of them merged.
 local merged = Worktrunk.parse_merged({

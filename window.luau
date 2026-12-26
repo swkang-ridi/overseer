@@ -199,6 +199,14 @@ local function model(cx)
 			local session = Store.boundSession(worktree.path, sessions, bindings)
 			item.session, item.tabs = session, session and tabs[tostring(session.id)] or {}
 			item.agent = session and activity.sessions[tostring(session.id)]
+			-- Its agent may have finished its turn, or only be watching.
+			item.programs = entry.programs and entry.programs[worktree.path]
+			if item.programs and not (Agents.AGENT_RANK[item.agent] and item.agent ~= "done") then
+				item.agent = "running"
+				for _, tab in item.tabs do
+					if tab.agentPane and (not tab.agent or tab.agent == "done") then tab.agent = "running"; break end
+				end
+			end
 			item.active = session ~= nil and session.id == current.id
 			if item.active then result.activePath = worktree.path end
 			item.iced = not worktree.is_main and icebox[project.id] ~= nil and icebox[project.id][worktree.path] == true
@@ -706,6 +714,15 @@ local function refresh(cx, done, periodic)
 						oplog.write("info", { op = "refresh", event = "fresh", project = project.name,
 							detail = string.format("listed again after %.0f s", (tern.now() - entry.staleSince) / 1000) })
 						entry.staleSince = nil
+					end
+					local paths = {}
+					for _, tree in (if entry.remote then visible else {}) do table.insert(paths, tree.path) end
+					if #paths > 0 then
+						wt.programs(paths, function(found, programsErr, programsCx)
+							entry.programs = found or entry.programs
+							track(project, entry, "Running programs", found ~= nil, programsErr)
+							if programsCx then redraw(programsCx) end
+						end)
 					end
 					if nextCx then
 						reconcileGone(nextCx, project, entry, worktrees)
@@ -1528,10 +1545,10 @@ local function beginRemoval(cx, request)
 			end
 			if not project.host then decide(changesCx, {}); return end
 			-- Nobody there sees a job started with nohup lose its files.
-			wt.programs_in(worktree.path, function(programs, programsError, programsCx)
+			wt.programs({ worktree.path }, function(found, programsError, programsCx)
 				if not current(programsCx) then return end
-				if not programs then failed(programsCx, programsError); return end
-				decide(programsCx, programs)
+				if not found then failed(programsCx, programsError); return end
+				decide(programsCx, found[worktree.path] or {})
 			end)
 		end)
 	end)
