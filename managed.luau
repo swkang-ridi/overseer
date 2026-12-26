@@ -44,6 +44,12 @@ function M.show(projectId, path, shown)
 	tern.kv.set(KEY, all)
 end
 
+-- The worktrees you removed from the panel, {[path]: true}.
+function M.hidden(projectId)
+	local record = (tern.kv.get(KEY) or {})[projectId]
+	return record and record.hidden or {}
+end
+
 -- Branches whose newest finished operation in ops.log is a creation. The log
 -- names projects, not repositories, so two projects of one name can't be told apart.
 local function createdBefore(project, projects)

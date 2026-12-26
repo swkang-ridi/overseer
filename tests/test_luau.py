@@ -72,6 +72,13 @@ return {
 }
 """
 
+ADOPT_AGENTS = """
+return {
+	snapshot = function(cx) return cx.seen end,
+	runsAgent = function(line) return string.match(line, "^%S*claude") ~= nil end,
+}
+"""
+
 
 def run(*args, cwd=ROOT):
     # Not skipped when missing: an unchecked source can stop the plugin loading.
@@ -127,6 +134,10 @@ class LuauTests(unittest.TestCase):
 
     def test_conversation(self):
         self.run_tests("conversation", orca="return {}\n", store="return {}\n", budget="return {}\n", fork="return {}\n")
+
+    def test_adopt(self):
+        self.run_tests("adopt", remote=(ROOT / "remote.luau").read_text(), agents=ADOPT_AGENTS, managed="return {}\n", oplog="return {}\n",
+                       store='local tern = require("./stub").tern\n' + (ROOT / "store.luau").read_text())
 
     def test_fork(self):
         self.run_tests("fork", worktrunk=FORK_WORKTRUNK, orca=FORK_ORCA, remote=FORK_REMOTE)

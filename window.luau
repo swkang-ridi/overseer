@@ -19,6 +19,7 @@ local Orca = require("./orca")
 local Sort = require("./sort")
 local Conversation = require("./conversation")
 local Fork = require("./fork")
+local Adopt = require("./adopt")
 
 local cache = {}
 -- Helper liveness probes: job id -> true while `kill -0` runs; dead[id] once it failed.
@@ -1645,6 +1646,8 @@ local function relist(cx, project)
 	refresh(cx)
 end
 
+Adopt.init({ cache = cache, findWorktree = findWorktree, relist = relist, refresh = refresh, redraw = redraw })
+
 -- Add existing worktree… on a project's menu: lists one made outside Overseer.
 local function addExisting(cx, id)
 	local project = Store.projectById(id)
@@ -2597,7 +2600,10 @@ tick = function(cx)
 	separately("rails", Rails.flushRails)
 	-- Events draw at once; the tick only for its clocks, every few seconds.
 	local clocks = tern.now() - lastTickDraw >= TICK_DRAW_MS
-	if clocks then lastTickDraw = tern.now() end
+	if clocks then
+		lastTickDraw = tern.now()
+		if up ~= "" then separately("remote sessions", Adopt.sync) end
+	end
 	followSoon(not clocks)
 end
 
