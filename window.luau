@@ -16,6 +16,7 @@ local Managed = require("./managed")
 local Remote = require("./remote")
 local Ended = require("./ended")
 local Orca = require("./orca")
+local Sort = require("./sort")
 
 local cache = {}
 -- Helper liveness probes: job id -> true while `kill -0` runs; dead[id] once it failed.
@@ -180,6 +181,7 @@ local function model(cx)
 			loading = not entry or entry.loading ~= nil, error = entry and entry.error, worktrees = {}, hiddenIced = 0,
 			total = entry and entry.worktrees and #entry.worktrees or 0,
 			host = project.host and Remote.label(project), offline = not Remote.connected(cx, project),
+			sort = project.sort,
 			coordination = coordinating, coordinationKnown = entry ~= nil and entry.coordination ~= nil,
 		}
 		local ownerOf = Rails.owners(entry, creatingParents[project.id])
@@ -217,6 +219,7 @@ local function model(cx)
 			table.insert(items, item)
 			byPath[worktree.path] = item
 		end
+		items = Sort.order(items, ownerOf, project.sort, entry and entry.created)
 		-- Sub-worktrees go under their owner, Ice Box ones last. An iced owner
 		-- parks its sub-worktrees with it; the active one always shows.
 		for _, item in items do
@@ -537,6 +540,19 @@ local function refreshLinks(project, entry)
 	end)
 end
 
+-- When the worktrees were made, only for a project sorted by it.
+local function refreshCreated(project, entry)
+	if project.sort ~= "created" then return end
+	local missing = entry.created == nil
+	for _, tree in entry.worktrees do missing = missing or (not tree.is_main and entry.created[tree.path] == nil) end
+	if not missing then return end
+	wt.created(project, function(times, err, cx)
+		track(project, entry, "Worktree creation times", times ~= nil, err)
+		if times then entry.created = times end
+		if cx then redraw(cx) end
+	end)
+end
+
 local function inferLinear()
 	if linearDefault ~= nil then return end
 	linearDefault = false
@@ -687,7 +703,10 @@ local function refresh(cx, done, periodic)
 				pending -= 1
 				if pending == 0 and done and nextCx then done(nextCx) end
 				if nextCx then redraw(nextCx) end
-				if worktrees then refreshPullRequests(project, entry) end
+				if worktrees then
+					refreshPullRequests(project, entry)
+					refreshCreated(project, entry)
+				end
 			end)
 		end
 	end
@@ -1242,6 +1261,20 @@ local function setCoordination(cx, id, on)
 		if on and entry then Rails.railsAfterLinks(nextCx, project, entry) else Rails.flushRails(nextCx) end
 		redraw(nextCx)
 	end)
+end
+
+local function setSort(cx, id, act)
+	local all = Store.projects()
+	for _, project in all do
+		if project.id == id then
+			for _, choice in Sort.MODES do
+				if choice.id == act then project.sort = choice.mode end
+			end
+			if cache[id] then refreshCreated(project, cache[id]) end
+		end
+	end
+	tern.kv.set("projects", all)
+	redraw(cx)
 end
 
 local function requestCoordination(cx, id)
@@ -2284,6 +2317,7 @@ local function canvasAction(ev, cx)
 	elseif ev.act == "toggle-icebox" then
 		tern.kv.set("show-icebox", tern.kv.get("show-icebox") == false)
 		redraw(cx)
+	elseif string.sub(ev.act, 1, 5) == "sort-" then setSort(cx, view.projectId(ev.node), ev.act)
 	elseif ev.act == "remove-project" then
 		requestProjectRemoval(cx, view.projectId(ev.node))
 	elseif ev.act == "coordination-on" then
@@ -2333,6 +2367,7 @@ for _, act in {
 	"close-session", "delete-worktree", "confirm", "confirm-all", "cancel", "tab", "fold", "move-under", "make-top-level",
 	"make-lead", "create-child", "coordination-on", "coordination-off", "open-branch", "restore-project",
 	"toggle-awake", "awake-on", "awake-auto", "awake-off", "connect", "open-here", "orca",
+	"sort-name", "sort-created", "sort-recent",
 } do CANVAS_ACTIONS[act] = true end
 
 -- Clicks only queue their work (see userAction): an overrun here would pause

@@ -185,7 +185,7 @@ local function tabRows(cx, activity)
 				-- A tab's own name can't tell the sides of its split apart.
 				name = if named and #content == 1 then tab.name elseif title and title ~= "" then title else "Terminal",
 				agent = state,
-				ended = if at then Ended.label(now - at) else nil,
+				at = at or nil, ended = if at then Ended.label(now - at) else nil,
 				endedAt = if at then os.date("%b %d %H:%M", at) else nil,
 				-- An agent block stays busy even while idle; its state says more.
 				busy = pane.busy == true and pane.kind ~= "agent",

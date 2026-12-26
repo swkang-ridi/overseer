@@ -2,6 +2,16 @@
 
 What changed in each Overseer release, newest first. Settings › Help & Diagnostics › Changelog shows the same.
 
+## 2.26.0 (2026-12-26)
+
+### Added
+
+- **Sort a project's worktrees** from its right-click menu: **by name**, **by newest** (the one made last on top), or **by last activity** (agents at work or waiting first, then the ones that finished last). Each project keeps its own order. Sessions keep their place in their worktree, and sub-worktrees stay under their owner
+
+### Changed
+
+- By default worktrees are in the order of the names you see, a display name included. Before, a renamed worktree kept its branch's place
+
 ## 2.25.0 (2026-12-26)
 
 ### Added

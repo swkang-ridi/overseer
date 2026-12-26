@@ -99,6 +99,9 @@ class LuauTests(unittest.TestCase):
         self.run_tests("orca", worktrunk=ORCA_WORKTRUNK, remote=(ROOT / "remote.luau").read_text(),
                        ended=(ROOT / "ended.luau").read_text())
 
+    def test_sort(self):
+        self.run_tests("sort")
+
     def test_remote(self):
         self.run_tests("remote")
 
