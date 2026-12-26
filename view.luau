@@ -227,9 +227,6 @@ local function details(worktree, branch)
 		local panes = #(worktree.tabs or {})
 		local agent = AGENT_STATUS[worktree.agent]
 		table.insert(lines, "Session: " .. plural(panes, "pane") .. (if agent then " · " .. string.lower(agent.title) else ""))
-	elseif worktree.handoff then
-		table.insert(lines, if worktree.agent == "working" or worktree.agent == "waiting" then "Runs in Orca · click to read the conversation"
-			else "Finished in Orca · click to go on with a copy in Tern")
 	else
 		table.insert(lines, "No session · click to open")
 	end
@@ -251,8 +248,8 @@ local function statusMark(worktree)
 		return ui.el("div", { key = "status", role = agent.role, title = agent.title })
 	end
 	return ui.el("div", {
-		key = "status", role = if worktree.session or worktree.handoff then "overseer.dotOpen" else "overseer.dotIdle",
-		title = if worktree.session then "Session open" elseif worktree.handoff then "Runs in Orca" else "No session",
+		key = "status", role = if worktree.session then "overseer.dotOpen" else "overseer.dotIdle",
+		title = if worktree.session then "Session open" else "No session",
 	})
 end
 
@@ -297,19 +294,15 @@ local function appendTabs(children, tabs, active, click)
 			table.insert(tabChildren, badge("lead", "Overseer", "accent",
 				"Overseer session: Overseer's messages for this worktree go here"))
 		end
-		if tab.orca then
-			table.insert(tabChildren, badge("orca", "Orca", "muted", "Runs in Orca; Tern can't show its terminal"))
-		elseif not tab.pane then
+		if not tab.pane then
 			table.insert(tabChildren, ui.node("text", { key = "unavailable", basis = "content", spans = { ui.span("No pane", "muted") } }))
 		end
 		table.insert(children, ui.node("row", {
-			key = if tab.orca then "orca" .. safeKey(tab.orca) else "tab" .. string.format("%d", tab.pane), role = "overseer.tabRow",
+			key = "tab" .. string.format("%d", tab.pane), role = "overseer.tabRow",
 			mark = if active then nil else "whole",
-			title = if not active then tab.name elseif tab.orca then "Open " .. tab.name
-				elseif tab.pane then "Focus " .. tab.name else "This tab has no focusable pane",
+			title = if not active then tab.name elseif tab.pane then "Focus " .. tab.name else "This tab has no focusable pane",
 			actions = {
-				click = if not active then click elseif tab.orca then "orca=" .. tab.orca
-					elseif tab.pane then "tab=" .. tostring(tab.pane) else nil,
+				click = if not active then click elseif tab.pane then "tab=" .. tostring(tab.pane) else nil,
 				menu = if tab.canLead then { { id = "make-lead", label = "Make overseer session", icon = "eye" } } else nil,
 			},
 		}, tabChildren))
@@ -384,14 +377,6 @@ local function worktreeMenu(worktree)
 	local menu = {}
 	-- On another machine Overseer only looks (see remote.luau).
 	if worktree.remote then
-		-- A click goes on with its agent in Tern, or shows what one at work says.
-		if worktree.handoff then
-			table.insert(menu, { id = "read-orca", label = "Read the conversation", icon = "message" })
-			table.insert(menu, { id = "show-in-orca", label = "Show in Orca", icon = "open" })
-		end
-		if worktree.handoff and not worktree.session then
-			table.insert(menu, { id = "open-here", label = "Open a session in Tern", icon = "terminal" })
-		end
 		table.insert(menu, { id = "rename", label = "Rename…", icon = "pen" })
 		if worktree.iceboxEnabled ~= false then
 			table.insert(menu, if worktree.iced
@@ -435,10 +420,7 @@ end
 
 local function worktreeNode(worktree, activePath)
 	local branch = worktree.branch or "Detached HEAD"
-	-- Every node counts (see `ui` above), so a handoff is one row, not a card
-	-- with its worktree's name twice and its agent below.
-	local only = worktree.only
-	local label = worktree.displayName or worktree.agentName or branch
+	local label = worktree.displayName or branch
 	local active = activePath == worktree.path
 	local head = {
 		statusMark(worktree),
@@ -483,12 +465,6 @@ local function worktreeNode(worktree, activePath)
 		table.insert(head, badge("deleting", "Deleting", "error"))
 	elseif worktree.checking then
 		table.insert(head, badge("checking", "Checking", "warning"))
-	elseif only then
-		local agent = AGENT_STATUS[only.agent]
-		if only.ended then
-			table.insert(head, text("ended", only.ended, "overseer.tabEnded", { basis = "content", title = "Last finished " .. only.endedAt }))
-		end
-		if agent and agent.label then table.insert(head, badge("state", agent.label, agent.labelTone)) end
 	elseif not worktree.session then
 		table.insert(head, text("open", "Open", "overseer.openHint"))
 	end
@@ -524,8 +500,7 @@ local function worktreeNode(worktree, activePath)
 	-- tell apart worktrees whose branch names share a long ticket prefix. The
 	-- primary checkout's Primary badge already says what it is.
 	local subtitle = if worktree.creating then creatingSubtitle(worktree.creating)
-		elseif only then "Orca · " .. basename(worktree.path)
-		elseif worktree.displayName or worktree.agentName then branch
+		elseif worktree.displayName then branch
 		else basename(worktree.path)
 	-- A sub-worktree also says when its session last finished a turn.
 	if worktree.checkin and not worktree.creating then subtitle ..= " · checked in " .. worktree.checkin end
@@ -552,7 +527,7 @@ local function worktreeNode(worktree, activePath)
 		text("subtitle", subtitle, "overseer.worktreeSubtitle"),
 	})
 	local children = { summary }
-	if not only then appendTabs(children, worktree.tabs, active, click) end
+	appendTabs(children, worktree.tabs, active, click)
 	return ui.node("col", {
 		key = "w" .. safeKey(worktree.path), role = "overseer.worktree",
 		mark = if active then "active" else nil,

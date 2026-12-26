@@ -95,8 +95,7 @@ function M.find(cx, projects, cache, hidden)
 	return found, stale
 end
 
--- Lists and binds what M.find finds. A worktree already listed, as one of
--- Orca's handoffs is, is only bound: it leaves the panel when they would.
+-- Lists and binds what M.find finds; a worktree already listed is only bound.
 function M.sync(cx)
 	local found, stale = M.find(cx, Store.projects(), window.cache, Managed.hidden)
 	if next(found) then

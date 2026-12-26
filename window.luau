@@ -15,10 +15,7 @@ local Picker = require("./picker")
 local Managed = require("./managed")
 local Remote = require("./remote")
 local Ended = require("./ended")
-local Orca = require("./orca")
 local Sort = require("./sort")
-local Conversation = require("./conversation")
-local Fork = require("./fork")
 local Adopt = require("./adopt")
 
 local cache = {}
@@ -150,7 +147,6 @@ local function model(cx)
 	local others = windows.others(cx)
 	local rails = Rails.railsState()
 	local seen = false
-	local seenAgents = nil
 	-- Creations in progress, by project and branch, and the parents of sub-worktrees among them.
 	local creating, creatingParents = {}, {}
 	for id, job in jobs do
@@ -201,11 +197,6 @@ local function model(cx)
 			local session = Store.boundSession(worktree.path, sessions, bindings)
 			item.session, item.tabs = session, session and tabs[tostring(session.id)] or {}
 			item.agent = session and activity.sessions[tostring(session.id)]
-			local handoff = entry.handoffs and entry.handoffs[worktree.path]
-			if handoff then
-				seenAgents = seenAgents or Orca.seen()
-				Orca.attach(item, handoff, Agents.AGENT_RANK, seenAgents)
-			end
 			item.active = session ~= nil and session.id == current.id
 			if item.active then result.activePath = worktree.path end
 			item.iced = not worktree.is_main and icebox[project.id] ~= nil and icebox[project.id][worktree.path] == true
@@ -684,23 +675,14 @@ local function refresh(cx, done, periodic)
 			pending += 1
 			refreshLinks(project, entry)
 			local started = tern.now()
-			-- Orca's agents first, on a remote host: they decide which worktrees show.
-			local function list(done)
-				if not entry.remote then wt.list(project, done); return end
-				Orca.list(project, function(found, orcaErr)
-					entry.handoffs = found or (orcaErr and entry.handoffs) or nil
-					track(project, entry, "Orca sessions", orcaErr == nil, orcaErr)
-					wt.list(project, done)
-				end)
-			end
-			list(function(worktrees, err, nextCx)
+			wt.list(project, function(worktrees, err, nextCx)
 				release(entry, "loading", mark)
 				entry.error = err
 				track(project, entry, "Worktree listing", worktrees ~= nil, err)
 				if entry.remote then Remote.listed(entry, worktrees ~= nil) end
 				if worktrees then
 					if entry.cancelStatusScan then entry.cancelStatusScan() end
-					local visible = Managed.select(project, registered, worktrees, entry.parents or {}, Orca.recent(entry.handoffs))
+					local visible = Managed.select(project, registered, worktrees, entry.parents or {})
 					local previous, oldByPath = {}, {}
 					for _, tree in entry.worktrees do
 						previous[tree.path], oldByPath[tree.path] = tree.head, tree
@@ -1076,12 +1058,10 @@ Picker.init({ navigator = navigator, notificationLabel = notificationLabel, repo
 
 -- Shows the worktree's session, creating and binding one when it has none.
 -- The panel follows into it (see follow).
--- `shown(cx, shell)` runs once the session shows; `shell` is a new one's first pane.
-local function ensureSession(cx, project, path, branch, shown)
+local function ensureSession(cx, project, path, branch)
 	local session = Store.boundSession(path, Store.sessionsById(cx))
 	if session then
 		cx.sessions:switch(session.id)
-		if shown then shown(cx, nil) end
 		follow(cx)
 		return
 	end
@@ -1092,7 +1072,6 @@ local function ensureSession(cx, project, path, branch, shown)
 		local bindings = Store.records("sessions")
 		bindings[path] = { id = session.id, host = session.host, project = project.id }
 		tern.kv.set("sessions", bindings)
-		if shown then shown(nextCx, nextCx.session:focused()) end
 		follow(nextCx)
 		redraw(nextCx)
 	end)
@@ -1107,38 +1086,7 @@ local function connectProject(cx, id)
 	end)
 end
 
-Conversation.init({ report = report, redraw = redraw })
-Fork.init({ report = report, inSession = function(cx, project, path, fn)
-	local _, worktree = findWorktree(path)
-	ensureSession(cx, project, path, worktree and worktree.branch, fn)
-end })
-
--- Opens an agent Orca runs, the one with `key`, else the worktree's first. `how`:
--- "orca" shows the agent itself, "read" its conversation, and nil a copy of it in
--- Tern once it has finished, else its conversation.
-local function openAgent(cx, path, key, how)
-	for _, project in Store.projects() do
-		local entry = cache[project.id]
-		local agent, at = Orca.find(entry and entry.handoffs, path, key)
-		if agent and (how == "orca" or not agent.id) then
-			Orca.show(project, agent, function(nextCx, err)
-				if err then report(nextCx or cx, err, "Orca didn't show it") end
-			end)
-			return
-		elseif agent then
-			if how == "read" or not Fork.can(agent) then Conversation.open(cx, project, agent, at); return end
-			Fork.open(cx, project, agent, at, function(nextCx, why)
-				if why then tern.log.warn("Overseer: no copy of an Orca agent: " .. why) end
-				Conversation.open(nextCx, project, agent, at)
-			end)
-			return
-		end
-	end
-	report(cx, "Orca no longer lists it. Refresh Projects.")
-end
-
--- `here`: a session in Tern, also where Orca already has the worktree's agent.
-local function openWorktree(cx, path, here)
+local function openWorktree(cx, path)
 	if removing(path) then report(cx, "Check the Delete tab.", "Deletion in progress"); return end
 	local project, worktree = findWorktree(path)
 	if not project then
@@ -1153,11 +1101,6 @@ local function openWorktree(cx, path, here)
 		report(cx, "Worktree not found. Refresh Projects."); return
 	end
 	if not project.host and not tern.fs.exists(path) then report(cx, "Worktree directory is missing: " .. path, "Worktree unavailable"); refresh(cx); return end
-	local handoffs = cache[project.id].handoffs
-	if not here and handoffs and handoffs[path] and not Store.boundSession(path, Store.sessionsById(cx)) then
-		openAgent(cx, path)
-		return
-	end
 	ensureSession(cx, project, path, worktree.branch)
 	redraw(cx)
 end
@@ -1191,6 +1134,7 @@ local function moveJobTabs(cx, from, to)
 	return nil
 end
 
+-- `back`: the session to land in, if it's still there.
 local function closeManagedSession(cx, path, expected, back)
 	local bindings = Store.records("sessions")
 	local binding = bindings[path]
@@ -1237,21 +1181,35 @@ local function closeManagedSession(cx, path, expected, back)
 	return true
 end
 
--- Once the block with a copy (fork.luau) closed: with nothing else in its
--- session, that goes too, back to the one you came from. Tern would leave you
--- in an empty one, without a tab for the panel.
-local function leaveCopy(cx, copy)
-	local session = Store.boundSession(copy.path, Store.sessionsById(cx))
-	if not session then return end
+-- The session shown now and the one before it.
+local visits = { now = nil, before = nil }
+local function visit(cx)
+	local id = cx.sessions:current().id
+	if id ~= visits.now then visits.now, visits.before = id, visits.now end
+end
+
+-- Work handed off to another machine has a session of one block. Once that is
+-- closed Tern would leave you in an empty session, without a tab for the panel,
+-- so the session goes too, back to the one you came from.
+local function leaveEmptied(cx)
+	-- Off the network its blocks are only out of reach.
+	if cx.hosts:current().state ~= "connected" then return end
+	local current, bindings = cx.sessions:current(), Store.records("sessions")
+	local path = nil
+	for at, binding in bindings do
+		local project = binding.id == current.id and binding.host == current.host and Store.projectById(binding.project)
+		if project and project.host then path = at; break end
+	end
+	if not path then return end
 	local tabs, panel = {}, slot(cx)
 	for _, tab in cx.session:tabs() do
-		if tab.session == session.id then tabs[tab.id] = Companion.under(cx, tab.id, panel) or false end
+		if tab.session == current.id then tabs[tab.id] = Companion.under(cx, tab.id, panel) or false end
 	end
 	for _, pane in cx.session:panes() do
 		local below = pane.tab and tabs[pane.tab]
 		if below ~= nil and pane.pane ~= panel and not (below and below.pane == pane.pane) then return end
 	end
-	local ok, err = closeManagedSession(cx, copy.path, nil, copy.from)
+	local ok, err = closeManagedSession(cx, path, nil, visits.before)
 	if not ok then report(cx, err, "Session still open"); return end
 	redraw(cx)
 end
@@ -1641,7 +1599,7 @@ end
 local function relist(cx, project)
 	local entry = cache[project.id]
 	if entry and entry.listed then
-		entry.worktrees = Managed.select(project, Store.projects(), entry.listed, entry.parents or {}, Orca.recent(entry.handoffs))
+		entry.worktrees = Managed.select(project, Store.projects(), entry.listed, entry.parents or {})
 	end
 	refresh(cx)
 end
@@ -2369,11 +2327,6 @@ local function canvasAction(ev, cx)
 		local project = Store.projectById(ev.value)
 		if project then openNewWorktree(cx, project) end
 	elseif ev.act == "open-worktree" then openWorktree(cx, ev.value)
-	elseif ev.act == "open-here" then openWorktree(cx, view.worktreePath(ev.node), true)
-	elseif ev.act == "orca" then openAgent(cx, nil, ev.value)
-	elseif ev.act == "show-in-orca" then openAgent(cx, view.worktreePath(ev.node), nil, "orca")
-	elseif ev.act == "read-orca" then openAgent(cx, view.worktreePath(ev.node), nil, "read")
-	elseif string.sub(ev.act, 1, 5) == "talk-" then Conversation.action(cx, ev.act)
 	elseif ev.act == "icebox-add" or ev.act == "icebox-remove" then
 		local project, worktree = findWorktree(view.worktreePath(ev.node))
 		if not project then report(cx, "Worktree not found. Refresh Projects."); return end
@@ -2434,9 +2387,8 @@ for _, act in {
 	"cleanup", "cleanup-pick", "cleanup-folder",
 	"close-session", "delete-worktree", "confirm", "confirm-all", "cancel", "tab", "fold", "move-under", "make-top-level",
 	"make-lead", "create-child", "coordination-on", "coordination-off", "open-branch", "restore-project",
-	"toggle-awake", "awake-on", "awake-auto", "awake-off", "connect", "open-here", "orca",
-	"sort-name", "sort-created", "sort-recent", "show-in-orca", "read-orca",
-	"talk-reply", "talk-orca", "talk-refresh", "talk-fork",
+	"toggle-awake", "awake-on", "awake-auto", "awake-off", "connect",
+	"sort-name", "sort-created", "sort-recent",
 } do CANVAS_ACTIONS[act] = true end
 
 -- Clicks only queue their work (see userAction): an overrun here would pause
@@ -2479,6 +2431,7 @@ local followQueued, followDraws = false, false
 local TICK_DRAW_MS = 5000
 local lastTickDraw = -TICK_DRAW_MS
 local function followNow(cx, drawIt)
+	visit(cx)
 	local ok, err = pcall(follow, cx)
 	if not ok then tern.log.warn("Projects panel: " .. tostring(err)) end
 	ok, err = pcall(markSeen, cx)
@@ -2577,7 +2530,6 @@ tick = function(cx)
 	separately("job check", checkJobs)
 	if here and Cleanup.running() then separately("clean up", Cleanup.pump) end
 	separately("creation progress", trackCreations)
-	separately("conversation", function(nextCx) Conversation.pump(nextCx, shownTab(nextCx)) end)
 	-- In case an agent_state event was missed (see listAgents).
 	if Agents.due() then
 		separately("agents", function(nextCx)
@@ -2656,12 +2608,9 @@ end)
 -- session ended by another window or `tern kill session` fires no
 -- pane_closed here, only session_ended.
 for _, name in { "focus", "tab_created", "tab_closed", "pane_created", "pane_closed", "session_ended" } do
-	tern.on(name, function(ev, cx)
-		if name == "pane_closed" then
-			local copy = Fork.closed(ev.pane)
-			-- Before the panel is moved out of the tab.
-			if copy then separately("closed copy", function(nextCx) leaveCopy(nextCx, copy) end) end
-		end
+	tern.on(name, function(_ev, cx)
+		-- Before the panel is moved out of the tab.
+		if name == "pane_closed" then separately("closed block", leaveEmptied) end
 		followFrom(cx)
 	end)
 end
