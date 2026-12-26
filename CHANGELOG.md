@@ -2,6 +2,12 @@
 
 What changed in each Overseer release, newest first. Settings › Help & Diagnostics › Changelog shows the same.
 
+## 2.33.0 (2026-12-26)
+
+### Added
+
+- **Collapse a worktree** with the chevron beside its name: its sessions' rows and its sub-worktrees fold away, leaving one row whose mark still shows what its agent is doing. The sub-worktree you're in stays in view. Collapsed worktrees stay collapsed after a restart
+
 ## 2.32.0 (2026-12-26)
 
 ### Added

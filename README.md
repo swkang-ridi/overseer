@@ -83,7 +83,7 @@ That's it. Tern downloads Overseer into its own plugins folder and loads it; no 
 | ○ hollow | No session yet |
 | 5m · 2h · 5d | How long ago the session's agent last finished |
 | **✱** amber | Uncommitted changes |
-| **▾ 3** | Three sub-worktrees (click to fold) |
+| ⌄ · › | Click to collapse · expand the worktree; a number beside it counts its sub-worktrees |
 | **Creating** | Setup running; **Needs you?** if it's asking something |
 | 🧊 | Parked in the Ice Box |
 | PR icon · Linear logo | The branch's PR state (with its number, if turned on in Settings) · its ticket |
@@ -104,7 +104,7 @@ You get the branch, its session and an omp agent already reading the ticket.
 
 ## Sub-worktrees
 
-A task's worktree can own the worktrees of its sub-tasks. Agents create them for you, or use **Create sub-worktree…** or **Move under…** on a worktree's menu. Each has its own session, PR and ticket, folded under the task with **▾ N**.
+A task's worktree can own the worktrees of its sub-tasks. Agents create them for you, or use **Create sub-worktree…** or **Move under…** on a worktree's menu. Each has its own session, PR and ticket, nested under the task; the chevron beside its name folds them.
 
 Turn on **agent coordination** from a project's right-click menu and their agents stay in touch: the task's agent is woken when a sub-task's agent needs an answer, fails or opens a PR, and sub-tasks hear when the task's branch moves. omp agents also hear their family's news before every prompt and can message each other. Messages only inform; they never trigger actions. It's off until you turn it on, per repository.
 
