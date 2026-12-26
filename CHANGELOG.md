@@ -2,6 +2,12 @@
 
 What changed in each Overseer release, newest first. Settings › Help & Diagnostics › Changelog shows the same.
 
+## 2.25.0 (2026-12-26)
+
+### Added
+
+- **Work handed off to [Orca](https://onorca.dev) on another machine shows in the panel.** When a remote project's host is also an Orca environment of the same name, its worktrees with an agent at work, waiting, or finished in the last 3 days are listed without being added, each with the agent's title, state and when it finished. A click shows the agent in Orca; **Open a session in Tern** on the menu opens a terminal in the worktree instead. **Remove from Projects** keeps one out
+
 ## 2.24.0 (2026-12-26)
 
 ### Added

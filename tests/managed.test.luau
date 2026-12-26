@@ -10,9 +10,9 @@ local function tree(branch, path, isMain)
 end
 local MAIN = tree("main", "/repo", true)
 
-local function shown(trees, parents, projects)
+local function shown(trees, parents, projects, recent)
 	local names = {}
-	for _, found in Managed.select(PROJECT, projects or { PROJECT }, trees, parents or {}) do
+	for _, found in Managed.select(PROJECT, projects or { PROJECT }, trees, parents or {}, recent) do
 		table.insert(names, found.branch or found.path)
 	end
 	return table.concat(names, " ")
@@ -154,6 +154,17 @@ test("a listing that changes nothing writes nothing", function()
 	local writes = stub.writes
 	shown({ MAIN, tree("mine") })
 	equal(stub.writes, writes)
+end)
+
+test("a recent handoff shows only while it's recent, and not once taken out", function()
+	local trees, recent = { MAIN, tree("mine"), tree("handoff") }, { ["/wt/handoff"] = true, ["/repo"] = true }
+	created("mine")
+	equal(shown(trees, {}, nil, recent), "mine handoff")
+	equal(shown(trees, {}, nil, {}), "mine")
+	Managed.show(PROJECT.id, "/wt/handoff", false)
+	equal(shown(trees, {}, nil, recent), "mine")
+	Managed.show(PROJECT.id, "/wt/handoff", true)
+	equal(shown(trees, {}, nil, {}), "mine handoff")
 end)
 
 if failures > 0 then error(failures .. " failed") end

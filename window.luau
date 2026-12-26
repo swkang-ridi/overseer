@@ -15,6 +15,7 @@ local Picker = require("./picker")
 local Managed = require("./managed")
 local Remote = require("./remote")
 local Ended = require("./ended")
+local Orca = require("./orca")
 
 local cache = {}
 -- Helper liveness probes: job id -> true while `kill -0` runs; dead[id] once it failed.
@@ -194,6 +195,8 @@ local function model(cx)
 			local session = Store.boundSession(worktree.path, sessions, bindings)
 			item.session, item.tabs = session, session and tabs[tostring(session.id)] or {}
 			item.agent = session and activity.sessions[tostring(session.id)]
+			local handoff = entry.handoffs and entry.handoffs[worktree.path]
+			if handoff then Orca.attach(item, handoff, Agents.AGENT_RANK) end
 			item.active = session ~= nil and session.id == current.id
 			if item.active then result.activePath = worktree.path end
 			item.iced = not worktree.is_main and icebox[project.id] ~= nil and icebox[project.id][worktree.path] == true
@@ -637,14 +640,23 @@ local function refresh(cx, done, periodic)
 			pending += 1
 			refreshLinks(project, entry)
 			local started = tern.now()
-			wt.list(project, function(worktrees, err, nextCx)
+			-- Orca's agents first, on a remote host: they decide which worktrees show.
+			local function list(done)
+				if not entry.remote then wt.list(project, done); return end
+				Orca.list(project, function(found, orcaErr)
+					entry.handoffs = found or (orcaErr and entry.handoffs) or nil
+					track(project, entry, "Orca sessions", orcaErr == nil, orcaErr)
+					wt.list(project, done)
+				end)
+			end
+			list(function(worktrees, err, nextCx)
 				release(entry, "loading", mark)
 				entry.error = err
 				track(project, entry, "Worktree listing", worktrees ~= nil, err)
 				if entry.remote then Remote.listed(entry, worktrees ~= nil) end
 				if worktrees then
 					if entry.cancelStatusScan then entry.cancelStatusScan() end
-					local visible = Managed.select(project, registered, worktrees, entry.parents or {})
+					local visible = Managed.select(project, registered, worktrees, entry.parents or {}, Orca.recent(entry.handoffs))
 					local previous, oldByPath = {}, {}
 					for _, tree in entry.worktrees do
 						previous[tree.path], oldByPath[tree.path] = tree.head, tree
@@ -1045,7 +1057,26 @@ local function connectProject(cx, id)
 	end)
 end
 
-local function openWorktree(cx, path)
+-- Shows an agent Orca runs: the one with `key`, else the worktree's first.
+local function showInOrca(cx, path, key)
+	for _, project in Store.projects() do
+		local entry = cache[project.id]
+		for at, handoff in (entry and entry.handoffs or {}) do
+			local here = at == path
+			for _, agent in handoff.agents do here = here or agent.key == key end
+			if here then
+				Orca.show(project, entry.handoffs, path, key, function(nextCx, err)
+					if err then report(nextCx or cx, err, "Orca didn't show it") end
+				end)
+				return
+			end
+		end
+	end
+	report(cx, "Orca no longer lists it. Refresh Projects.")
+end
+
+-- `here`: a session in Tern, also where Orca already has the worktree's agent.
+local function openWorktree(cx, path, here)
 	if removing(path) then report(cx, "Check the Delete tab.", "Deletion in progress"); return end
 	local project, worktree = findWorktree(path)
 	if not project then
@@ -1060,6 +1091,11 @@ local function openWorktree(cx, path)
 		report(cx, "Worktree not found. Refresh Projects."); return
 	end
 	if not project.host and not tern.fs.exists(path) then report(cx, "Worktree directory is missing: " .. path, "Worktree unavailable"); refresh(cx); return end
+	local handoffs = cache[project.id].handoffs
+	if not here and handoffs and handoffs[path] and not Store.boundSession(path, Store.sessionsById(cx)) then
+		showInOrca(cx, path)
+		return
+	end
 	ensureSession(cx, project, path, worktree.branch)
 	redraw(cx)
 end
@@ -1509,7 +1545,7 @@ end
 local function relist(cx, project)
 	local entry = cache[project.id]
 	if entry and entry.listed then
-		entry.worktrees = Managed.select(project, Store.projects(), entry.listed, entry.parents or {})
+		entry.worktrees = Managed.select(project, Store.projects(), entry.listed, entry.parents or {}, Orca.recent(entry.handoffs))
 	end
 	refresh(cx)
 end
@@ -2235,6 +2271,8 @@ local function canvasAction(ev, cx)
 		local project = Store.projectById(ev.value)
 		if project then openNewWorktree(cx, project) end
 	elseif ev.act == "open-worktree" then openWorktree(cx, ev.value)
+	elseif ev.act == "open-here" then openWorktree(cx, view.worktreePath(ev.node), true)
+	elseif ev.act == "orca" then showInOrca(cx, nil, ev.value)
 	elseif ev.act == "icebox-add" or ev.act == "icebox-remove" then
 		local project, worktree = findWorktree(view.worktreePath(ev.node))
 		if not project then report(cx, "Worktree not found. Refresh Projects."); return end
@@ -2294,7 +2332,7 @@ for _, act in {
 	"cleanup", "cleanup-pick", "cleanup-folder",
 	"close-session", "delete-worktree", "confirm", "confirm-all", "cancel", "tab", "fold", "move-under", "make-top-level",
 	"make-lead", "create-child", "coordination-on", "coordination-off", "open-branch", "restore-project",
-	"toggle-awake", "awake-on", "awake-auto", "awake-off", "connect",
+	"toggle-awake", "awake-on", "awake-auto", "awake-off", "connect", "open-here", "orca",
 } do CANVAS_ACTIONS[act] = true end
 
 -- Clicks only queue their work (see userAction): an overrun here would pause

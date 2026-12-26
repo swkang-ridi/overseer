@@ -112,6 +112,8 @@ Turn on **agent coordination** from a project's right-click menu and their agent
 
 Connect Tern to the machine (**Add remote host…**), then add a repository there with **+** in the panel's header. Add its worktrees with **Add existing worktree…** on the project's menu; clicking one opens a session on that machine. Overseer reads them over `ssh`, so `ssh <host>` has to work without asking for a password. The machine needs only `git`. Create and delete worktrees there yourself for now.
 
+If the machine is also paired with [Orca](https://onorca.dev) on this Mac under the same name, the worktrees its agents worked in over the last 3 days show by themselves, with what each agent is doing. Click one to show it in Orca.
+
 ## Visualize a PR
 
 Right-click a worktree with a pull request → **Visualize PR**. omp draws the PR with [PR Lens](https://prlens.dev) on your Mac and opens the diagrams in a browser tab: an architecture view, a data flow when there's a sequence to follow, and a walkthrough. It's read-only: the agent can't push, comment or edit anything, and nothing is published.
