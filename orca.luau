@@ -95,6 +95,8 @@ function M.attach(item, handoff, rank)
 		})
 		if agent.state and (rank[agent.state] or 0) > (rank[item.agent] or 0) then item.agent = agent.state end
 	end
+	-- Alone in its worktree, as a handoff is: the worktree's row says it all.
+	if not item.session and #item.tabs == 1 then item.only = item.tabs[1] end
 end
 
 -- Opens one of a project's agents in Orca here and brings it to the front:

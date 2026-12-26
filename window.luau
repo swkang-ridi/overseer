@@ -373,6 +373,11 @@ end
 -- one that comes close says where its time went, at most once a minute.
 local SLOW_DRAW_MS = 35
 local slowDrawLogged = -60000
+-- Handing the panel to Tern takes most of a big draw. Once that took this long,
+-- it gets a callback, so a budget, of its own; `showing` is the newest one due.
+local HEAVY_SET_MS = 12
+local lastSetMs = 0
+local showing = nil
 
 local function draw(cx)
 	local started = tern.now()
@@ -388,21 +393,34 @@ local function draw(cx)
 	local data = model(cx)
 	local encodeStart = tern.now()
 	local signature = tern.json.encode(data)
-	local renderStart, setStart = tern.now(), nil
-	if rendered[pane] ~= signature then
-		local tree = view.render(data)
-		setStart = tern.now()
-		cx.canvas:set(pane, { view = tree })
+	local renderStart = tern.now()
+	if rendered[pane] == signature then return end
+	local tree = view.render(data)
+	local prepared = tern.now()
+	-- `callbackStart`: when the callback it runs in began.
+	local function show(showCx, callbackStart)
+		local setStart = tern.now()
+		showCx.canvas:set(pane, { view = tree })
 		rendered[pane] = signature
-	end
-	local finished = tern.now()
-	if finished - started >= SLOW_DRAW_MS and finished - slowDrawLogged >= 60000 then
+		local finished = tern.now()
+		lastSetMs = finished - setStart
+		local took = math.max(prepared - started, finished - callbackStart)
+		if took < SLOW_DRAW_MS or finished - slowDrawLogged < 60000 then return end
 		slowDrawLogged = finished
 		tern.log.warn(string.format(
 			"Overseer: slow draw %.0f ms (slot %.0f, model %.0f, encode %.0f, render %.0f, canvas %.0f; %d bytes)",
-			finished - started, modelStart - started, encodeStart - modelStart, renderStart - encodeStart,
-			if setStart then setStart - renderStart else 0, if setStart then finished - setStart else 0, #signature))
+			took, modelStart - started, encodeStart - modelStart, renderStart - encodeStart, prepared - renderStart, lastSetMs, #signature))
 	end
+	showing = nil
+	-- A paused timer hook wouldn't run the second half until the pause ends.
+	if lastSetMs < HEAVY_SET_MS or timerPaused() then show(cx, started); return end
+	showing = show
+	budget.later("show panel", 0, function(nextCx)
+		-- A newer draw took its place, or the panel closed.
+		if showing ~= show or not nextCx or not nextCx.session:pane(pane) then return end
+		showing = nil
+		show(nextCx, tern.now())
+	end)
 end
 
 -- Runs fn(cx) in a timer callback of its own, reporting (not raising) errors.

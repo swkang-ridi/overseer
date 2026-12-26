@@ -26,7 +26,7 @@ function M.order(items, ownerOf, mode, created)
 		end
 		keys[item.path] = {
 			index = index, main = item.is_main == true, at = at,
-			name = string.lower(item.displayName or item.branch or item.path),
+			name = string.lower(item.displayName or (item.only and item.only.name) or item.branch or item.path),
 		}
 	end
 	if mode == "recent" then
