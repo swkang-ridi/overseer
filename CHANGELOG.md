@@ -6,7 +6,7 @@ What changed in each Overseer release, newest first. Settings › Help & Diagnos
 
 ### Added
 
-- **Go on with a finished handoff in Tern.** Clicking one opens a copy of its conversation in its agent's own block, in a session of its worktree on that machine: Tern's chat for Claude Code and Codex, omp's block for omp. The original stays in Orca as it was, and what you say to the copy doesn't reach it. One still at work, or waiting for you, shows its conversation as before; there **Continue in Tern** makes the copy once it's done. **Read the conversation** on the row's menu shows it for any
+- **Go on with a finished handoff in Tern.** Clicking one opens a copy of its conversation in its agent's own block, in a session of its worktree on that machine: Tern's chat for Claude Code and Codex, omp's block for omp. The original stays in Orca as it was, and what you say to the copy doesn't reach it. One still at work, or waiting for you, shows its conversation as before; there **Continue in Tern** makes the copy once it's done. **Read the conversation** on the row's menu shows it for any. Closing the copy takes you back to where you were
 
 ### Changed
 
