@@ -2,6 +2,12 @@
 
 What changed in each Overseer release, newest first. Settings › Help & Diagnostics › Changelog shows the same.
 
+## 2.28.0 (2026-12-26)
+
+### Added
+
+- **Read a handoff's conversation in Tern.** Clicking work handed off to Orca opens a tab with what its agent said, at its latest reply, and keeps it up to date while you look. **Reply…** sends the agent a message, **Open in Orca** goes to the agent itself, as a click did before; **Show in Orca** on the row's menu does too. Reading one clears its **Done**
+
 ## 2.27.0 (2026-12-26)
 
 ### Changed

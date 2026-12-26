@@ -17,6 +17,7 @@ local Remote = require("./remote")
 local Ended = require("./ended")
 local Orca = require("./orca")
 local Sort = require("./sort")
+local Conversation = require("./conversation")
 
 local cache = {}
 -- Helper liveness probes: job id -> true while `kill -0` runs; dead[id] once it failed.
@@ -147,6 +148,7 @@ local function model(cx)
 	local others = windows.others(cx)
 	local rails = Rails.railsState()
 	local seen = false
+	local seenAgents = nil
 	-- Creations in progress, by project and branch, and the parents of sub-worktrees among them.
 	local creating, creatingParents = {}, {}
 	for id, job in jobs do
@@ -198,7 +200,10 @@ local function model(cx)
 			item.session, item.tabs = session, session and tabs[tostring(session.id)] or {}
 			item.agent = session and activity.sessions[tostring(session.id)]
 			local handoff = entry.handoffs and entry.handoffs[worktree.path]
-			if handoff then Orca.attach(item, handoff, Agents.AGENT_RANK) end
+			if handoff then
+				seenAgents = seenAgents or Orca.seen()
+				Orca.attach(item, handoff, Agents.AGENT_RANK, seenAgents)
+			end
 			item.active = session ~= nil and session.id == current.id
 			if item.active then result.activePath = worktree.path end
 			item.iced = not worktree.is_main and icebox[project.id] ~= nil and icebox[project.id][worktree.path] == true
@@ -1094,19 +1099,22 @@ local function connectProject(cx, id)
 	end)
 end
 
--- Shows an agent Orca runs: the one with `key`, else the worktree's first.
-local function showInOrca(cx, path, key)
+Conversation.init({ report = report, redraw = redraw })
+
+-- Shows an agent Orca runs, the one with `key`, else the worktree's first: its
+-- conversation in a tab, or with `inOrca` the agent itself.
+local function openAgent(cx, path, key, inOrca)
 	for _, project in Store.projects() do
 		local entry = cache[project.id]
-		for at, handoff in (entry and entry.handoffs or {}) do
-			local here = at == path
-			for _, agent in handoff.agents do here = here or agent.key == key end
-			if here then
-				Orca.show(project, entry.handoffs, path, key, function(nextCx, err)
-					if err then report(nextCx or cx, err, "Orca didn't show it") end
-				end)
-				return
-			end
+		local agent, at = Orca.find(entry and entry.handoffs, path, key)
+		if agent and (inOrca or not agent.id) then
+			Orca.show(project, agent, function(nextCx, err)
+				if err then report(nextCx or cx, err, "Orca didn't show it") end
+			end)
+			return
+		elseif agent then
+			Conversation.open(cx, project, agent, at)
+			return
 		end
 	end
 	report(cx, "Orca no longer lists it. Refresh Projects.")
@@ -1130,7 +1138,7 @@ local function openWorktree(cx, path, here)
 	if not project.host and not tern.fs.exists(path) then report(cx, "Worktree directory is missing: " .. path, "Worktree unavailable"); refresh(cx); return end
 	local handoffs = cache[project.id].handoffs
 	if not here and handoffs and handoffs[path] and not Store.boundSession(path, Store.sessionsById(cx)) then
-		showInOrca(cx, path)
+		openAgent(cx, path)
 		return
 	end
 	ensureSession(cx, project, path, worktree.branch)
@@ -2323,7 +2331,9 @@ local function canvasAction(ev, cx)
 		if project then openNewWorktree(cx, project) end
 	elseif ev.act == "open-worktree" then openWorktree(cx, ev.value)
 	elseif ev.act == "open-here" then openWorktree(cx, view.worktreePath(ev.node), true)
-	elseif ev.act == "orca" then showInOrca(cx, nil, ev.value)
+	elseif ev.act == "orca" then openAgent(cx, nil, ev.value)
+	elseif ev.act == "show-in-orca" then openAgent(cx, view.worktreePath(ev.node), nil, true)
+	elseif string.sub(ev.act, 1, 5) == "talk-" then Conversation.action(cx, ev.act)
 	elseif ev.act == "icebox-add" or ev.act == "icebox-remove" then
 		local project, worktree = findWorktree(view.worktreePath(ev.node))
 		if not project then report(cx, "Worktree not found. Refresh Projects."); return end
@@ -2385,7 +2395,7 @@ for _, act in {
 	"close-session", "delete-worktree", "confirm", "confirm-all", "cancel", "tab", "fold", "move-under", "make-top-level",
 	"make-lead", "create-child", "coordination-on", "coordination-off", "open-branch", "restore-project",
 	"toggle-awake", "awake-on", "awake-auto", "awake-off", "connect", "open-here", "orca",
-	"sort-name", "sort-created", "sort-recent",
+	"sort-name", "sort-created", "sort-recent", "show-in-orca", "talk-reply", "talk-orca", "talk-refresh",
 } do CANVAS_ACTIONS[act] = true end
 
 -- Clicks only queue their work (see userAction): an overrun here would pause
@@ -2526,6 +2536,7 @@ tick = function(cx)
 	separately("job check", checkJobs)
 	if here and Cleanup.running() then separately("clean up", Cleanup.pump) end
 	separately("creation progress", trackCreations)
+	separately("conversation", function(nextCx) Conversation.pump(nextCx, shownTab(nextCx)) end)
 	-- In case an agent_state event was missed (see listAgents).
 	if Agents.due() then
 		separately("agents", function(nextCx)

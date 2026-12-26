@@ -228,7 +228,7 @@ local function details(worktree, branch)
 		local agent = AGENT_STATUS[worktree.agent]
 		table.insert(lines, "Session: " .. plural(panes, "pane") .. (if agent then " · " .. string.lower(agent.title) else ""))
 	elseif worktree.handoff then
-		table.insert(lines, "Runs in Orca · click to show it there")
+		table.insert(lines, "Runs in Orca · click to read the conversation")
 	else
 		table.insert(lines, "No session · click to open")
 	end
@@ -304,7 +304,7 @@ local function appendTabs(children, tabs, active, click)
 		table.insert(children, ui.node("row", {
 			key = if tab.orca then "orca" .. safeKey(tab.orca) else "tab" .. string.format("%d", tab.pane), role = "overseer.tabRow",
 			mark = if active then nil else "whole",
-			title = if not active then tab.name elseif tab.orca then "Show " .. tab.name .. " in Orca"
+			title = if not active then tab.name elseif tab.orca then "Read " .. tab.name
 				elseif tab.pane then "Focus " .. tab.name else "This tab has no focusable pane",
 			actions = {
 				click = if not active then click elseif tab.orca then "orca=" .. tab.orca
@@ -383,7 +383,8 @@ local function worktreeMenu(worktree)
 	local menu = {}
 	-- On another machine Overseer only looks (see remote.luau).
 	if worktree.remote then
-		-- A click shows its agent in Orca instead.
+		-- A click shows its agent's conversation instead.
+		if worktree.handoff then table.insert(menu, { id = "show-in-orca", label = "Show in Orca", icon = "open" }) end
 		if worktree.handoff and not worktree.session then
 			table.insert(menu, { id = "open-here", label = "Open a session in Tern", icon = "terminal" })
 		end

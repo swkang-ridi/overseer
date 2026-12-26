@@ -45,14 +45,24 @@ equal(next(Orca.recent(nil)), nil, "nothing read yet")
 -- The worktree's own tabs stay, and the most urgent state counts.
 local tabs = { { pane = 1 } }
 local item = { tabs = tabs, agent = "working" }
-Orca.attach(item, found["ssh://me@devbox/work/asking"], { waiting = 4, working = 1 })
+Orca.attach(item, found["ssh://me@devbox/work/asking"], { waiting = 4, working = 1 }, {})
 equal(#item.tabs, 2, "tabs")
 equal(#tabs, 1, "the session's own list is untouched")
 equal(item.agent, "waiting", "the row's state")
 equal(item.only, nil, "a row of its own beside others")
 item = { tabs = {} }
-Orca.attach(item, found["ssh://me@devbox/work/new"], { waiting = 4 })
+Orca.attach(item, found["ssh://me@devbox/work/new"], { waiting = 4 }, {})
 equal(item.only.name, "Task new", "alone, it is the worktree's row")
+
+-- `Done` goes once you read the conversation here, and comes back with a newer end.
+local function doneAfter(seenAt)
+	item = { tabs = {} }
+	Orca.attach(item, found["ssh://me@devbox/work/unread"], { done = 2 }, { ["id-unread"] = seenAt })
+	return item.agent
+end
+equal(doneAfter(nil), "done", "not read")
+equal(doneAfter(NOW), nil, "read after it finished")
+equal(doneAfter(NOW - 3 * HOUR), "done", "read before it finished")
 
 -- Listing: no Orca, a host it doesn't know, and a real failure.
 local project = { host = { name = "me@devbox" } }
@@ -68,7 +78,7 @@ stub.orca = true
 stub.answer = { ok = false, error = { code = "invalid_argument", message = "Unknown Orca server" } }
 list()
 equal(err, nil, "a host Orca doesn't know")
-equal(stub.runs[1], "/bin/orca worktree ps --environment devbox --limit 500 --json", "command")
+equal(stub.runs[1], "/bin/orca worktree ps --limit 500 --environment devbox --json", "command")
 stub.answer = { ok = false, error = { code = "runtime_unavailable", message = "Tunnel down" } }
 list()
 equal(err, "Tunnel down", "an unreachable Orca")
@@ -80,11 +90,11 @@ list()
 equal(err, nil, "an answer")
 assert(got["ssh://me@devbox/work/a"])
 
--- Opening: a terminal by its handle, a chat by its worktree.
+-- Opening one in Orca: a terminal by its handle, a chat by its worktree.
 local function show(path, key, answer)
 	stub.runs, stub.answer = {}, answer
 	local failure
-	Orca.show(project, found, path, key, function(_cx, why) failure = why end)
+	Orca.show(project, Orca.find(found, path, key), function(_cx, why) failure = why end)
 	return failure
 end
 equal(show("ssh://me@devbox/work/new", nil, { ok = true, result = { focus = { navigated = true } } }), nil, "shown")
@@ -93,5 +103,56 @@ equal(stub.runs[2], "/usr/bin/open -a Orca", "Orca comes to the front")
 show(nil, "id-chat", { ok = true, result = { activated = true } })
 equal(stub.runs[1], "/bin/orca worktree activate --worktree identity:chat --environment devbox --json", "a chat, by key")
 assert(show(nil, "id-new", { ok = true, result = { focus = { navigated = false } } }), "no window took it")
-assert(show(nil, "id-gone", {}), "no longer listed")
-equal(#stub.runs, 0, "nothing runs for one that's gone")
+equal(Orca.find(found, nil, "id-gone"), nil, "no longer listed")
+equal(select(2, Orca.find(found, nil, "id-old")), "ssh://me@devbox/work/old", "its worktree")
+
+-- Replying goes to a terminal as typed text, to a chat as a message.
+local function send(key, answer)
+	stub.runs, stub.answer = {}, answer
+	local sent, why
+	Orca.send(project, Orca.find(found, nil, key), "go -on", function(ok, failure) sent, why = ok, failure end)
+	return sent, why
+end
+equal(send("id-new", { ok = true, result = {} }), true, "sent")
+equal(stub.runs[1], "/bin/orca terminal send --terminal term_new --text go -on --enter --environment devbox --json", "to a terminal")
+send("id-chat", { ok = true, result = {} })
+equal(stub.runs[1], "/bin/orca agent send --id id-chat --text go -on --environment devbox --json", "to a chat")
+local sent, why = send("id-new", { ok = false, error = { code = "agent_prompt_blocked", message = "blocked" } })
+equal(sent, false, "refused")
+assert(string.find(why, "permission"), "says what to do")
+
+-- Orca cuts long messages; Claude's record on the machine has them whole. The
+-- stub answers both commands with one table, so `complete` gets its lines here.
+local CUT = "\n… (truncated)"
+local function said(role, text)
+	return { role = role, text = text }
+end
+local function line(name, ...)
+	local content = {}
+	for _, text in { ... } do table.insert(content, { type = "text", text = text }) end
+	stub.lines[name] = { message = { content = content } }
+	return name
+end
+local entries = {
+	said("user", "The brief" .. CUT), said("assistant", "Short."), said("assistant", "Result: B" .. CUT), said("assistant", "Lost" .. CUT),
+}
+Orca.complete(entries, line("one", "Short.", "Result: A wins") .. "\nbroken\n" .. line("two", "Result: B wins by 2%\n\n| a | b |\n"))
+equal(entries[1].text, "The brief" .. CUT, "yours stays as Orca gives it")
+equal(entries[2].text, "Short.", "a short one")
+equal(entries[3].text, "Result: B wins by 2%\n\n| a | b |", "a cut one, whole")
+equal(entries[4].text, "Lost" .. CUT, "one the record doesn't have")
+
+-- Known ones come back without reading the record again.
+stub.runs, stub.answer = {}, { ok = true, result = { agent = "claude", entries = { said("assistant", "Result: B" .. CUT) } } }
+Orca.read(project, { id = "id-new" }, "ssh://me@devbox/work/new", 60, function(result) got = result end)
+equal(got.entries[1].text, "Result: B wins by 2%\n\n| a | b |", "from memory")
+equal(#stub.runs, 1, "one command")
+equal(stub.runs[1], "/bin/orca agent read id-new --limit 60 --environment devbox --json", "the read")
+-- A new cut one asks for the record; another agent's has none to ask for.
+stub.runs, stub.answer = {}, { ok = true, result = { agent = "claude", entries = { said("assistant", "New" .. CUT) } } }
+pcall(Orca.read, project, { id = "id-new" }, "ssh://me@devbox/work/new", 60, function() end)
+equal(#stub.runs, 2, "the record too")
+assert(string.find(stub.runs[2], "me@devbox", 1, true) and string.find(stub.runs[2], "'/work/new'", 1, true), "on that machine, by path")
+stub.runs, stub.answer = {}, { ok = true, result = { agent = "codex", entries = { said("assistant", "Other" .. CUT) } } }
+Orca.read(project, { id = "id-new" }, "ssh://me@devbox/work/new", 60, function() end)
+equal(#stub.runs, 1, "not for another agent")
