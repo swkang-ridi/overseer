@@ -95,16 +95,18 @@ local function activeWorktree(cx)
 	return nil, nil
 end
 
+-- Deletions being checked before they start or before their changes are
+-- shown: path -> request. In memory only; a reload just drops the check. One on
+-- another machine stays here, `running`, until it's done.
+local removalChecks = {}
+
 local function removing(path, jobs)
+	if removalChecks[path] and removalChecks[path].running then return true end
 	for _, job in jobs or Store.records("jobs") do
 		if job.kind == "remove" and job.path == path then return true end
 	end
 	return false
 end
-
--- Deletions being checked before they start or before their changes are
--- shown: path -> request. In memory only; a reload just drops the check.
-local removalChecks = {}
 
 -- Creations' progress, read from their setup tab (see trackCreations): job
 -- id -> { step, asking, needsYou, quiet, changedAt, ... }. In memory only.
@@ -1412,6 +1414,7 @@ end
 -- Starts a deletion. Rechecks the worktree, then removes it straight away when
 -- it's clean. With uncommitted changes and no `request.force` yet, it shows the
 -- changes for you to confirm instead; confirming calls back here with force set.
+local jobFinished
 local function beginRemoval(cx, request)
 	local project = Store.projectById(request.project)
 	if not project then
@@ -1430,7 +1433,31 @@ local function beginRemoval(cx, request)
 		report(freshCx, text, "Worktree deletion failed")
 		refresh(freshCx)
 	end
+	-- On another machine there's no tab: Git runs there over ssh.
+	local function launchRemote(nextCx, worktree, force)
+		local _, guardError = closeGuard(nextCx, request.path)
+		if guardError then failed(nextCx, guardError); return end
+		local job = {
+			kind = "remove", project = project.id, path = worktree.path, branch = worktree.branch, label = request.label,
+			started = os.time(), session = Store.records("sessions")[worktree.path], quiet = request.quiet,
+			deleteBranch = Prefs.get().deleteBranches,
+		}
+		request.running = true
+		if confirmation == request then confirmation = nil end
+		oplog.write("info", { op = "remove", event = "started", project = project.name, branch = worktree.branch,
+			path = worktree.path, detail = if force then "forced" else nil })
+		if not request.quiet then nextCx:toast("info", "Deleting worktree", notificationLabel(request.label)) end
+		redraw(nextCx)
+		wt.remove_remote(project, worktree, force, function(ok, err, doneCx)
+			removalChecks[request.path] = nil
+			if not doneCx then return end
+			job.failure = err
+			jobFinished(doneCx, job, if ok then 0 else 1)
+			refresh(doneCx)
+		end)
+	end
 	local function launch(nextCx, worktree, force)
+		if project.host then launchRemote(nextCx, worktree, force); return end
 		local _, guardError = closeGuard(nextCx, request.path)
 		-- The helper's tab opens on the shown host.
 		if not localHost(nextCx) then guardError = "Switch to the local host, then delete it again." end
@@ -1478,22 +1505,34 @@ local function beginRemoval(cx, request)
 	wt.validate_removal(project, request.worktree, function(worktree, err, nextCx)
 		if not current(nextCx) then return end
 		if not worktree then failed(nextCx, err); return end
-		if request.force then launch(nextCx, worktree, true); return end
+		-- Confirmed for its programs alone, changes made since still stop it.
+		if request.force then launch(nextCx, worktree, not request.changes or request.changes.total > 0); return end
 		wt.local_changes(worktree.path, function(changes, changesError, changesCx)
 			if not current(changesCx) then return end
 			if not changes then failed(changesCx, changesError); return end
-			-- Clean: the helper still refuses if that changes before it runs.
-			if changes.total == 0 then launch(changesCx, worktree, false); return end
-			removalChecks[request.path] = nil
-			-- One deleted along with others never loses work: keep it.
-			if request.keepIfDirty then
-				changesCx:toast("info", "Kept worktree", notificationLabel(request.label) .. " has uncommitted changes")
-				redraw(changesCx)
-				return
+			local function decide(decideCx, programs)
+				-- Clean: the helper, or Git, still refuses if that changes before it runs.
+				if changes.total == 0 and #programs == 0 then launch(decideCx, worktree, false); return end
+				removalChecks[request.path] = nil
+				-- One deleted along with others never loses work: keep it.
+				if request.keepIfDirty then
+					decideCx:toast("info", "Kept worktree", notificationLabel(request.label)
+						.. (if changes.total > 0 then " has uncommitted changes" else " still runs a program"))
+					redraw(decideCx)
+					return
+				end
+				request.worktree, request.changes, request.force = table.clone(worktree), changes, true
+				request.programs = programs
+				confirmation = request
+				redraw(decideCx)
 			end
-			request.worktree, request.changes, request.force = table.clone(worktree), changes, true
-			confirmation = request
-			redraw(changesCx)
+			if not project.host then decide(changesCx, {}); return end
+			-- Nobody there sees a job started with nohup lose its files.
+			wt.programs_in(worktree.path, function(programs, programsError, programsCx)
+				if not current(programsCx) then return end
+				if not programs then failed(programsCx, programsError); return end
+				decide(programsCx, programs)
+			end)
 		end)
 	end)
 end
@@ -1541,7 +1580,8 @@ local function confirmWorktreeAction(cx, id, all)
 		redraw(cx)
 		return
 	end
-	goLocal(cx)
+	local target = request.project and Store.projectById(request.project)
+	if not (target and target.host) then goLocal(cx) end
 	if request.kind == "delete-family" then deleteFamily(cx, request, all == true); return end
 	if request.kind == "cleanup" then Cleanup.start(cx, request); return end
 	request.checking = true
@@ -1711,6 +1751,8 @@ local function requestWorktreeAction(cx, kind, path)
 		redraw(cx)
 		return
 	end
+	-- Its output opens in a tab here.
+	if not project.host then goLocal(cx) end
 	beginRemoval(cx, {
 		id = token(), kind = "delete", path = path, label = label,
 		project = project.id, worktree = table.clone(worktree), force = false,
@@ -1948,19 +1990,21 @@ end
 -- What a finished job leaves to do: close its tab, update names and sessions,
 -- log it, and tell you. Runs in a callback of its own once the job is off the
 -- books, so a callback Tern cuts short never repeats or misreports a job.
-local function jobFinished(cx, job, status)
+jobFinished = function(cx, job, status)
 	local seconds = math.max(0, os.time() - (job.started or os.time()))
 	-- Before the tab closes: a setup that printed warnings goes in the
 	-- operation log, with its first warning, and nowhere else.
-	local warnings, detail = {}, nil
-	if cx.session:pane(job.pane) then
+	-- One on another machine had no tab, and gives its error instead.
+	local pane = job.pane and cx.session:pane(job.pane)
+	local warnings, detail = {}, job.failure
+	if pane then
 		warnings, detail = oplog.warnings(oplog.readPane(cx, job.pane, oplog.READ_LINES, true) or {})
 	end
 	-- On success the output tab has served its purpose: close it (its helper is
 	-- only waiting for Enter). Failures keep it open with the error on screen,
 	-- including a deletion that reported success but left its directory.
 	local succeeded = status == 0 and (job.kind ~= "remove" or not tern.fs.exists(job.path))
-	if succeeded and cx.session:pane(job.pane) then cx.layout:close(job.pane) end
+	if succeeded and pane then cx.layout:close(job.pane) end
 	local project = Store.projectById(job.project)
 	oplog.write(if succeeded and #warnings == 0 then "info" else "warn", {
 		op = if job.kind == "remove" then "remove" else "create", event = if succeeded then "finished" else "failed",
@@ -1969,10 +2013,19 @@ local function jobFinished(cx, job, status)
 	})
 	if job.kind == "remove" then
 		if succeeded and job.deleteBranch and job.branch and project then
-			wt.delete_merged_branch(project, job.branch, function(deleted)
+			local target = project
+			if project.host then
+				-- Its base was a guess when it was added; the primary checkout's
+				-- branch is what work there starts from.
+				target = table.clone(project)
+				for _, tree in (cache[project.id] and cache[project.id].listed or {}) do
+					if tree.is_main and tree.branch then target.base = tree.branch end
+				end
+			end
+			wt.delete_merged_branch(target, job.branch, function(deleted)
 				if not deleted then return end
 				oplog.write("info", { op = "remove", event = "branch deleted", project = project.name, branch = job.branch,
-					detail = "its pull request is merged" })
+					detail = "it's merged" })
 			end)
 		end
 		if succeeded then
@@ -1987,7 +2040,7 @@ local function jobFinished(cx, job, status)
 				tern.kv.set("icebox", icebox)
 			end
 			local closed, closeError = true, nil
-			if job.session then closed, closeError = closeManagedSession(cx, job.path, job.session) end
+			if job.session then closed, closeError = closeManagedSession(cx, job.path, job.session, if project and project.host then visits.before else nil) end
 			if closed then
 				if not job.quiet then cx:toast("info", "Worktree deleted", notificationLabel(job.label)) end
 			else
@@ -1997,8 +2050,9 @@ local function jobFinished(cx, job, status)
 			end
 		else
 			-- The setup tab stays open with the error on screen, unless the helper died with it.
-			local tab = if cx.session:pane(job.pane) then { label = "Show", action = "tab=" .. tostring(job.pane), hint = "Check the Delete tab." } else nil
-			notify(cx, "error", "Worktree deletion failed", "Session kept", tab)
+			local tab = if pane then { label = "Show", action = "tab=" .. tostring(job.pane), hint = "Check the Delete tab." } else nil
+			if job.failure then report(cx, job.failure, "Worktree deletion failed")
+			else notify(cx, "error", "Worktree deletion failed", "Session kept", tab) end
 		end
 	else
 		-- Applied on failure too: a partially created worktree keeps its label.
@@ -2284,7 +2338,7 @@ local function openBranch(cx, value)
 end
 
 -- What opens a terminal or a page on this machine, also from a session on another.
-local LOCAL_ACTIONS = { cleanup = true, visualize = true, ["delete-worktree"] = true }
+local LOCAL_ACTIONS = { cleanup = true, visualize = true }
 
 local function canvasAction(ev, cx)
 	if ev.act == "settings" then

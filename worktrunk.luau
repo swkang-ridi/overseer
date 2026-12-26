@@ -1054,15 +1054,77 @@ local function contained(path, commit, heads, done)
 	try(1, nil)
 end
 
+-- Lines of `pid name command` for this user's programs that run in the
+-- directory `$0` or were given a path in it, on a machine with /proc.
+local PROGRAMS = [==[
+ps -u "$(id -u)" -o pid=,comm=,args= | {
+	cwds=$(find /proc -maxdepth 2 -name cwd -printf '%h\t%l\n' 2>/dev/null)
+	awk -v d="$0" -v cwds="$cwds" 'BEGIN {
+		n = split(cwds, line, "\n")
+		for (i = 1; i <= n; i++) {
+			split(line[i], part, "\t")
+			if (part[2] == d || index(part[2], d "/") == 1) { sub(".*/", "", part[1]); here[part[1]] = 1 }
+		}
+	}
+	$1 in here || index($0, d "/") { print }'
+}
+]==]
+-- The session's own: its shells and agents end with it.
+local SESSION_PROGRAMS = {
+	sh = true, bash = true, zsh = true, fish = true, dash = true, tmux = true, tern = true, claude = true, codex = true,
+	omp = true, node = true, git = true, ssh = true, sshd = true, ps = true, find = true, awk = true, gawk = true, mawk = true,
+}
+function M.parse_programs(text)
+	local programs = {}
+	for pid, name, command in string.gmatch(text, "%s*(%d+)%s+(%S+)%s+([^\n]*)\n") do
+		-- macOS gives the whole path, and a login shell starts with "-".
+		if not SESSION_PROGRAMS[string.match(name, "([^/%-][^/]*)$") or name] then table.insert(programs, { pid = pid, command = command }) end
+	end
+	return programs
+end
+
+-- What else runs in a worktree on another machine, such as a training started
+-- with nohup: done({{ pid, command }, …}, err, cx).
+function M.programs_in(path, done)
+	local host, dir = Remote.split(path)
+	run(Remote.argv(host, { "sh", "-c", PROGRAMS, dir }), function(result, err, cx)
+		if not result then done(nil, err, cx)
+		elseif result.status ~= 0 then done(nil, command_error("Cannot read what runs in the worktree", result), cx)
+		else done(M.parse_programs(result.stdout), nil, cx) end
+	end)
+end
+
+-- Removes a worktree on another machine, where Overseer runs only Git: no
+-- Worktrunk hooks. Without `force` Git refuses one with changes; it always
+-- refuses a locked one. The branch stays. done(ok, err, cx).
+function M.remove_remote(project, worktree, force, done)
+	local host, repository = Remote.split(project.path)
+	local _, dir = Remote.split(worktree.path)
+	local argv = { "git", "-C", repository, "worktree", "remove" }
+	if force then table.insert(argv, "--force") end
+	table.insert(argv, "--")
+	table.insert(argv, dir)
+	-- Deleting a monorepo's files can take minutes on a slow disk.
+	M.spawn(Remote.argv(host, argv), { timeout_ms = 600000 }, function(result, cx, err)
+		if not result then done(false, err, cx)
+		elseif result.timed_out then done(false, "No answer after 10 minutes. Refresh Projects to see whether it's gone.", cx)
+		elseif string.find(result.stderr, "locked working tree", 1, true) then done(false, "It's locked: git worktree unlock.", cx)
+		elseif result.status ~= 0 then done(false, command_error("Git kept it", result), cx)
+		else done(true, nil, cx) end
+	end)
+end
+
 -- Deletes `branch` when a pull request into the project's base branch merged
 -- with all of its commits, which covers squash merges Git can't recognize.
--- done(deleted, cx); anything that can't be read keeps the branch.
+-- On another machine, where Worktrunk hasn't looked, also when the base branch
+-- has them all. done(deleted, cx); anything that can't be read keeps the branch.
 function M.delete_merged_branch(project, branch, done)
 	git(project.path, { "rev-parse", "--verify", "--quiet", "refs/heads/" .. branch }, function(tip, _err, cx)
 		if not tip or tip.status ~= 0 then done(false, cx); return end
 		M.merged_pull_requests(project, { branch }, function(merged, _merged_err, merged_cx)
 			local pr, heads = merged and merged[branch], {}
 			local base = string.gsub(project.base, "^origin/", "")
+			if project.host then heads = { "refs/remotes/origin/" .. base, "refs/heads/" .. base } end
 			for _, head in (if pr then pr.heads else {}) do
 				if pr.into[head] == base then table.insert(heads, head) end
 			end

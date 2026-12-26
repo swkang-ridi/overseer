@@ -34,6 +34,20 @@ same(links.parents, { ["fix/a.b"] = "feature/task" })
 same(links.leads, { ["feature/task"] = "42" })
 same(Worktrunk.parse_links("").parents, {})
 
+-- What runs in a worktree on another machine, without its session's own.
+local programs = Worktrunk.parse_programs(table.concat({
+	"    812 zsh             /usr/bin/zsh -l",
+	"   9001 claude          claude --dangerously-skip-permissions",
+	"    813 -zsh            -zsh",
+	"    814 /bin/zsh        /bin/zsh -l",
+	"  31337 python          python train.py --day 3",
+	"  31338 pt_data_worker  python train.py --day 3",
+	"",
+}, "\n"))
+assert(#programs == 2, "the shell and the agent aren't listed")
+assert(programs[1].pid == "31337" and programs[1].command == "python train.py --day 3", programs[1].command)
+assert(#Worktrunk.parse_programs("") == 0)
+
 -- Only a branch whose pull requests are all done, one of them merged.
 local merged = Worktrunk.parse_merged({
 	b1 = { nodes = {

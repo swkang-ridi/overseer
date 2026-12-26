@@ -135,6 +135,13 @@ local CONFIRMATIONS = {
 		detail = "Force deleting removes these changes and the directory's ignored files for good. Keeps Git branches and commits. Its session closes after successful removal. Stop file-writing tasks first.",
 		detailDeleteBranches = "Force deleting removes these changes and the directory's ignored files for good. Keeps commits, and the branch unless it's merged. Its session closes after successful removal. Stop file-writing tasks first.",
 	},
+	-- Clean, but something runs there (another machine's worktrees only).
+	["delete-running"] = {
+		title = "Delete worktree while programs run in it?", confirm = "Delete anyway", keep = "Keep this worktree and session",
+		icon = "trash", tone = "error", variant = "danger",
+		detail = "They lose the worktree's files, and those started from its session end with it. Deletes the directory's ignored files for good; keeps Git branches and commits.",
+		detailDeleteBranches = "They lose the worktree's files, and those started from its session end with it. Deletes the directory's ignored files for good; keeps commits, and the branch unless it's merged.",
+	},
 	["remove-project"] = {
 		title = "Remove project?", confirm = "Remove project", keep = "Keep this project",
 		icon = "folder-minus", tone = "accent", variant = "primary",
@@ -198,6 +205,20 @@ local function changeList(changes)
 	return ui.node("col", { key = "changes", role = "overseer.changes", gap = "xs" }, {
 		ui.node("text", { key = "summary", spans = { ui.span(plural(changes.total, "uncommitted change"), "strong") } }),
 		ui.node("scroll", { key = "list", max = { h = "12lines" } }, rows),
+	})
+end
+
+local function programList(programs)
+	local rows = {}
+	for index, program in ipairs(programs) do
+		table.insert(rows, ui.node("text", {
+			key = "r" .. tostring(index), spans = { ui.span(program.pid, "warning"), " ", ui.span(program.command) },
+			wrap = "none", truncate = "end", title = program.command,
+		}))
+	end
+	return ui.node("col", { key = "programs", role = "overseer.changes", gap = "xs" }, {
+		ui.node("text", { key = "summary", spans = { ui.span(plural(#programs, "running program"), "strong") } }),
+		ui.node("scroll", { key = "list", max = { h = "8lines" } }, rows),
 	})
 end
 
@@ -375,7 +396,7 @@ end
 local function worktreeMenu(worktree)
 	if worktree.deleting or worktree.checking or worktree.creating then return {} end
 	local menu = {}
-	-- On another machine Overseer only looks (see remote.luau).
+	-- On another machine Overseer runs only Git (see remote.luau).
 	if worktree.remote then
 		table.insert(menu, { id = "rename", label = "Rename…", icon = "pen" })
 		if worktree.iceboxEnabled ~= false then
@@ -384,9 +405,10 @@ local function worktreeMenu(worktree)
 				else { id = "icebox-add", label = "Add to Ice Box", icon = "box" })
 		end
 		table.insert(menu, { id = "remove-worktree", label = "Remove from Projects", icon = "folder-minus" })
-		if worktree.session then
-			table.insert(menu, "-")
-			table.insert(menu, { id = "close-session", label = "Close session", icon = "x" })
+		if worktree.session or not worktree.is_main then table.insert(menu, "-") end
+		if worktree.session then table.insert(menu, { id = "close-session", label = "Close session", icon = "x" }) end
+		if not worktree.is_main then
+			table.insert(menu, { id = "delete-worktree", label = "Delete worktree", icon = "trash", danger = true })
 		end
 		return menu
 	end
@@ -610,7 +632,8 @@ end
 
 local function confirmationNode(request, deleteBranches)
 	if request.kind == "cleanup" then return cleanupNode(request, deleteBranches) end
-	local copy = CONFIRMATIONS[request.kind]
+	local changed = request.changes ~= nil and request.changes.total > 0
+	local copy = CONFIRMATIONS[if request.kind == "delete" and not changed then "delete-running" else request.kind]
 	local detail = if deleteBranches and copy.detailDeleteBranches then copy.detailDeleteBranches else copy.detail
 	local body = {}
 	if copy.subject then
@@ -633,7 +656,8 @@ local function confirmationNode(request, deleteBranches)
 		end
 		table.insert(body, ui.node("col", { key = "points", role = "overseer.points", gap = "xs" }, points))
 	end
-	if request.changes then table.insert(body, changeList(request.changes)) end
+	if changed then table.insert(body, changeList(request.changes)) end
+	if request.programs and #request.programs > 0 then table.insert(body, programList(request.programs)) end
 	if request.children then
 		local rows = {}
 		for index, child in ipairs(request.children) do
