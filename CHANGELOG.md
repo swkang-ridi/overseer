@@ -2,6 +2,16 @@
 
 What changed in each Overseer release, newest first. Settings › Help & Diagnostics › Changelog shows the same.
 
+## 2.31.0 (2026-12-26)
+
+### Removed
+
+- **Worktrees from Orca no longer show.** The panel lists what runs in Tern: worktrees you create or add, and work started on another machine's Tern. With them go their conversation tab and the copy a click opened. Nothing changes in Orca, and **Add existing worktree…** still lists one of its worktrees
+
+### Fixed
+
+- Closing the last block of a session on another machine takes you back to the session you came from, instead of leaving an empty window without the panel
+
 ## 2.30.0 (2026-12-26)
 
 ### Added

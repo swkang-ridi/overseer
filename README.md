@@ -114,8 +114,6 @@ Connect Tern to the machine (**Add remote host…**), then add a repository ther
 
 Work handed off to that machine's Tern shows by itself too: start a session there with an agent in a worktree of the project, for example `tern new session --cwd <worktree> -- claude`, and the worktree appears with that session, whatever its agent is doing.
 
-If the machine is also paired with [Orca](https://onorca.dev) on this Mac under the same name, the worktrees its agents worked in over the last 3 days show by themselves, with what each agent is doing. Click a finished one to go on with a copy of its conversation in Tern, in a Claude Code, Codex or omp block on that machine; the original stays in Orca. One still at work shows its conversation, where you can reply; **Open in Orca** goes to the agent itself.
-
 ## Visualize a PR
 
 Right-click a worktree with a pull request → **Visualize PR**. omp draws the PR with [PR Lens](https://prlens.dev) on your Mac and opens the diagrams in a browser tab: an architecture view, a data flow when there's a sequence to follow, and a walkthrough. It's read-only: the agent can't push, comment or edit anything, and nothing is published.

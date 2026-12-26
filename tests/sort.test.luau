@@ -29,9 +29,6 @@ renamed.displayName, detached.branch = "Backend", nil
 local items = { row("api"), row("docs"), renamed, detached, row("Zoo") }
 equal(order(items, nil), "/wt/detached api Backend docs Zoo", "by name")
 equal(order(items, "status"), "/wt/detached api Backend docs Zoo", "an order this version doesn't have")
-local handoff = row("zzz")
-handoff.only = { name = "Compare runs" }
-equal(order({ row("api"), handoff, row("docs") }, nil), "api zzz docs", "a handoff by its agent's title")
 equal(items[3].displayName, "Backend", "the listing itself is untouched")
 
 -- By newest; without a time, by name at the end.
