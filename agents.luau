@@ -2,6 +2,7 @@
 -- Agents and panes in this window: which agents run where, what state they are
 -- in, and the rows the panel shows under a worktree.
 local Store = require("./store")
+local Ended = require("./ended")
 
 -- Agent CLIs recognised in terminals, by program name.
 local AGENTS = {
@@ -66,18 +67,21 @@ local snapshots = setmetatable({}, { __mode = "k" })
 local AGENT_RECONCILE_MS = 30000
 local agentStates = {}
 local agentCwds = {}
+-- Idle omp agents' session files, by pane id (see ended.luau).
+local sessionFiles = {}
 local agentsListedAt = -AGENT_RECONCILE_MS
 
 -- Reads the full agent list. The tick does it every AGENT_RECONCILE_MS in a
 -- callback of its own, not in a draw: with a draw's own work it came close
 -- to the 50 ms budget.
 local function listAgents(cx, panes)
-	agentStates, agentCwds = {}, {}
+	agentStates, agentCwds, sessionFiles = {}, {}, {}
 	for _, pane in panes do
 		if pane.kind == "agent" then agentStates[pane.pane] = false end
 	end
 	for _, agent in cx.agents:list() do
 		agentStates[agent.pane], agentCwds[agent.pane] = agent.state, agent.cwd
+		if agent.state == "idle" then sessionFiles[agent.pane] = agent.omp_session_file end
 	end
 	agentsListedAt = tern.now()
 end
@@ -155,6 +159,7 @@ local function tabRows(cx, activity)
 	for _, agent in seen.agents do
 		if agent.state ~= "exited" then agentPanes[agent.pane] = true end
 	end
+	local ended, now = Ended.records(), os.time()
 	local rows = {}
 	for _, tab in seen.tabs do
 		local key = tostring(tab.session)
@@ -173,11 +178,15 @@ local function tabRows(cx, activity)
 		for _, pane in content do
 			local title = pane.title
 			if not title or title == "" then title = if pane.running then pane.running.line else pane.program end
+			local state = activity.panes[pane.pane]
+			local at = state ~= "working" and state ~= "waiting" and Ended.at(ended, pane.pane)
 			table.insert(rows[key], {
 				pane = pane.pane, agentPane = if agentPanes[pane.pane] then pane.pane else nil,
 				-- A tab's own name can't tell the sides of its split apart.
 				name = if named and #content == 1 then tab.name elseif title and title ~= "" then title else "Terminal",
-				agent = activity.panes[pane.pane],
+				agent = state,
+				ended = if at then Ended.label(now - at) else nil,
+				endedAt = if at then os.date("%b %d %H:%M", at) else nil,
 				-- An agent block stays busy even while idle; its state says more.
 				busy = pane.busy == true and pane.kind ~= "agent",
 			})
@@ -204,6 +213,7 @@ return {
 	finishedAgents = finishedAgents,
 	listAgents = listAgents,
 	runsAgent = runsAgent,
+	sessionFiles = function() return sessionFiles end,
 	setFinished = setFinished,
 	snapshot = snapshot,
 	tabRows = tabRows,
