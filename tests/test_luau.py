@@ -29,6 +29,22 @@ stub.tern = { kv = {
 return stub
 """
 OPLOG = 'local stub = require("./stub")\nreturn { recent = function() return stub.log end }\n'
+# Runs nothing: spawn answers with whatever the test set.
+ORCA_WORKTRUNK = """
+local stub = require("./stub")
+stub.runs = {}
+stub.tern.json = { decode = function(value)
+	if type(value) ~= "table" then error("not JSON") end
+	return value
+end }
+return {
+	find_executable = function(name) return if stub.orca == false then nil else "/bin/" .. name end,
+	spawn = function(argv, _options, fn)
+		table.insert(stub.runs, table.concat(argv, " "))
+		fn({ status = 0, stdout = stub.answer }, "cx")
+	end,
+}
+"""
 
 
 def run(*args, cwd=ROOT):
@@ -78,6 +94,10 @@ class LuauTests(unittest.TestCase):
 
     def test_ended(self):
         self.run_tests("ended")
+
+    def test_orca(self):
+        self.run_tests("orca", worktrunk=ORCA_WORKTRUNK, remote=(ROOT / "remote.luau").read_text(),
+                       ended=(ROOT / "ended.luau").read_text())
 
     def test_remote(self):
         self.run_tests("remote")

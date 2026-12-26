@@ -226,6 +226,8 @@ local function details(worktree, branch)
 		local panes = #(worktree.tabs or {})
 		local agent = AGENT_STATUS[worktree.agent]
 		table.insert(lines, "Session: " .. plural(panes, "pane") .. (if agent then " · " .. string.lower(agent.title) else ""))
+	elseif worktree.handoff then
+		table.insert(lines, "Runs in Orca · click to show it there")
 	else
 		table.insert(lines, "No session · click to open")
 	end
@@ -247,8 +249,8 @@ local function statusMark(worktree)
 		return ui.el("div", { key = "status", role = agent.role, title = agent.title })
 	end
 	return ui.el("div", {
-		key = "status", role = if worktree.session then "overseer.dotOpen" else "overseer.dotIdle",
-		title = if worktree.session then "Session open" else "No session",
+		key = "status", role = if worktree.session or worktree.handoff then "overseer.dotOpen" else "overseer.dotIdle",
+		title = if worktree.session then "Session open" elseif worktree.handoff then "Runs in Orca" else "No session",
 	})
 end
 
@@ -293,15 +295,19 @@ local function appendTabs(children, tabs, active, click)
 			table.insert(tabChildren, badge("lead", "Overseer", "accent",
 				"Overseer session: Overseer's messages for this worktree go here"))
 		end
-		if not tab.pane then
+		if tab.orca then
+			table.insert(tabChildren, badge("orca", "Orca", "muted", "Runs in Orca; Tern can't show its terminal"))
+		elseif not tab.pane then
 			table.insert(tabChildren, ui.node("text", { key = "unavailable", basis = "content", spans = { ui.span("No pane", "muted") } }))
 		end
 		table.insert(children, ui.node("row", {
-			key = "tab" .. string.format("%d", tab.pane), role = "overseer.tabRow",
+			key = if tab.orca then "orca" .. safeKey(tab.orca) else "tab" .. string.format("%d", tab.pane), role = "overseer.tabRow",
 			mark = if active then nil else "whole",
-			title = if not active then tab.name elseif tab.pane then "Focus " .. tab.name else "This tab has no focusable pane",
+			title = if not active then tab.name elseif tab.orca then "Show " .. tab.name .. " in Orca"
+				elseif tab.pane then "Focus " .. tab.name else "This tab has no focusable pane",
 			actions = {
-				click = if not active then click elseif tab.pane then "tab=" .. tostring(tab.pane) else nil,
+				click = if not active then click elseif tab.orca then "orca=" .. tab.orca
+					elseif tab.pane then "tab=" .. tostring(tab.pane) else nil,
 				menu = if tab.canLead then { { id = "make-lead", label = "Make overseer session", icon = "eye" } } else nil,
 			},
 		}, tabChildren))
@@ -376,6 +382,10 @@ local function worktreeMenu(worktree)
 	local menu = {}
 	-- On another machine Overseer only looks (see remote.luau).
 	if worktree.remote then
+		-- A click shows its agent in Orca instead.
+		if worktree.handoff and not worktree.session then
+			table.insert(menu, { id = "open-here", label = "Open a session in Tern", icon = "terminal" })
+		end
 		table.insert(menu, { id = "rename", label = "Rename…", icon = "pen" })
 		if worktree.iceboxEnabled ~= false then
 			table.insert(menu, if worktree.iced

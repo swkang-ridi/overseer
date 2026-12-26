@@ -65,8 +65,9 @@ local function createdBefore(project, projects)
 end
 
 -- The worktrees of `trees` (a complete Git listing) to show, in its order.
--- `parents` holds the sub-worktree links, branch -> parent branch.
-function M.select(project, projects, trees, parents)
+-- `parents` holds the sub-worktree links, branch -> parent branch. `recent`
+-- ({[path]: true}, see orca.luau) are shown for now, unless you took them out.
+function M.select(project, projects, trees, parents, recent)
 	local all = tern.kv.get(KEY) or {}
 	local record = projectRecord(all, project.id)
 	local paths, pending, hidden = record.paths, record.pending, record.hidden or {}
@@ -107,6 +108,8 @@ function M.select(project, projects, trees, parents)
 			table.insert(visible, tree)
 			kept[tree.path] = true
 			changed = changed or not paths[tree.path]
+		elseif recent and recent[tree.path] and not tree.is_main and not stillHidden[tree.path] then
+			table.insert(visible, tree)
 		end
 	end
 	for path in paths do
