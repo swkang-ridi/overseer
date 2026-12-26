@@ -25,8 +25,6 @@ local probing, dead = {}, {}
 local watchers = {}
 local rendered = {}
 local collapsed = {}
--- Parent worktrees whose sub-worktrees are folded away: path -> true. In memory, like `collapsed`.
-local folded = {}
 local confirmation
 -- The toast with a button the panel is showing (see notify): { n, at, text, sub, tone, action, label }.
 local notice
@@ -143,6 +141,7 @@ local function model(cx)
 	-- Ice Box off: parked worktrees show in place; their marks stay for turning it back on.
 	local icebox = if iceboxOn then Store.records("icebox") else {}
 	local showIcebox = tern.kv.get("show-icebox") ~= false
+	local folded = Store.records("folded")
 	local activity = Agents.agentActivity(cx)
 	local tabs = Agents.tabRows(cx, activity)
 	local agents = Rails.worktreeAgents(cx)
@@ -211,6 +210,7 @@ local function model(cx)
 			if item.active then result.activePath = worktree.path end
 			item.iced = not worktree.is_main and icebox[project.id] ~= nil and icebox[project.id][worktree.path] == true
 			item.iceboxEnabled = iceboxOn
+			item.folded = folded[project.id] ~= nil and folded[project.id][worktree.path] == true
 			item.prLabel = prefs.prLabel
 			item.remote = project.host ~= nil
 			item.coordination = coordinating
@@ -270,11 +270,7 @@ local function model(cx)
 				end
 				for _, child in shownIced do table.insert(shown, child) end
 				item.family = nil
-				if #shown > 0 then
-					item.children = shown
-					-- Folding never hides where you are.
-					item.folded = folded[item.path] == true and not item.activeChild
-				end
+				if #shown > 0 then item.children = shown end
 				if not item.iced then
 					table.insert(row.worktrees, item)
 				elseif showIcebox or item.active or item.activeChild then
@@ -309,7 +305,6 @@ local function model(cx)
 			if owner and table.find(row.worktrees, owner) then
 				owner.children = owner.children or {}
 				table.insert(owner.children, 1, pending)
-				if owner.folded == nil then owner.folded = folded[owner.path] == true and not owner.activeChild end
 			else
 				table.insert(row.worktrees, at, pending)
 				at += 1
@@ -630,7 +625,7 @@ local function reconcileGone(cx, project, entry, worktrees)
 		end
 	end
 	if unbound then tern.kv.set("sessions", bindings) end
-	for _, key in { "worktree-names", "icebox" } do
+	for _, key in { "worktree-names", "icebox", "folded" } do
 		local store = Store.records(key)
 		local paths, dropped = store[project.id], false
 		for path in (paths or {}) do
@@ -2046,15 +2041,12 @@ jobFinished = function(cx, job, status)
 			end)
 		end
 		if succeeded then
-			local names = Store.records("worktree-names")
-			if names[job.project] then
-				names[job.project][job.path] = nil
-				tern.kv.set("worktree-names", names)
-			end
-			local icebox = Store.records("icebox")
-			if icebox[job.project] then
-				icebox[job.project][job.path] = nil
-				tern.kv.set("icebox", icebox)
+			for _, key in { "worktree-names", "icebox", "folded" } do
+				local store = Store.records(key)
+				if store[job.project] then
+					store[job.project][job.path] = nil
+					tern.kv.set(key, store)
+				end
 			end
 			local closed, closeError = true, nil
 			if job.session then closed, closeError = closeManagedSession(cx, job.path, job.session, if project and project.host then visits.before else nil) end
@@ -2383,7 +2375,14 @@ local function canvasAction(ev, cx)
 	elseif ev.act == "refresh" then
 		refreshByHand(cx)
 	elseif ev.act == "collapse" then collapsed[ev.value] = not collapsed[ev.value]; redraw(cx)
-	elseif ev.act == "fold" then folded[ev.value] = if folded[ev.value] then nil else true; redraw(cx)
+	elseif ev.act == "fold" then
+		local project = findWorktree(ev.value)
+		if not project then report(cx, "Worktree not found. Refresh Projects."); return end
+		local folded = Store.records("folded")
+		folded[project.id] = folded[project.id] or {}
+		folded[project.id][ev.value] = if folded[project.id][ev.value] then nil else true
+		tern.kv.set("folded", folded)
+		redraw(cx)
 	elseif ev.act == "add-worktree" then
 		-- From a project's menu, or the button of an empty project (`value` is its id).
 		addExisting(cx, view.projectId(ev.node) or ev.value)

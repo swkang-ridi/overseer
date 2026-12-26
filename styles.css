@@ -123,6 +123,20 @@
 .sf-main [data-role='overseer.branch'] {
   font-weight: 500;
 }
+/* Folds a worktree's panes and sub-worktrees, like a project's own chevron. */
+.sf-main [data-role='overseer.fold'] {
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin: -1px 0 -1px -4px;
+  padding: 1px 4px;
+  border-radius: var(--r-chip);
+  color: var(--t3);
+}
+.sf-main [data-role='overseer.fold']:hover {
+  color: var(--t1);
+  background: var(--l1);
+}
 .sf-main [data-role='overseer.worktreeSubtitle'] {
   color: var(--t3);
   font-family: var(--mono);

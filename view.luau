@@ -173,7 +173,7 @@ local CONFIRMATIONS = {
 	},
 }
 
--- A folded parent's sub-worktree badge takes the tone of the agent that most needs you.
+-- A folded parent's badge takes the tone of the sub-worktree agent that most needs you.
 local CHILD_TONES = { waiting = "warning", failed = "error", done = "success", working = "accent", running = "accent" }
 
 local function dot(key, role)
@@ -466,16 +466,19 @@ local function worktreeNode(worktree, activePath)
 	if worktree.is_main then
 		table.insert(head, badge("primary", "Primary", "neutral"))
 	end
-	-- Sub-worktrees: their count, which folds them; folded, it takes the tone
-	-- of the sub-worktree agent that most needs you.
-	if worktree.children then
-		local count = #worktree.children
-		table.insert(head, ui.node("badge", {
+	-- Folds what hangs under the row, its panes and sub-worktrees; the number
+	-- counts the sub-worktrees. The row's own mark covers its folded panes.
+	local count = #(worktree.children or {})
+	if count > 0 or #(worktree.tabs or {}) > 0 then
+		local toggle = (if worktree.folded then "Expand " else "Collapse ") .. label
+		table.insert(head, ui.node("row", {
 			key = "fold", role = "overseer.fold",
-			text = (if worktree.folded then "▸ " else "▾ ") .. tostring(count),
-			tone = if worktree.folded then CHILD_TONES[worktree.childAgent] or "muted" else "muted",
-			title = plural(count, "sub-worktree") .. (if worktree.folded then " · click to show" else " · click to fold"),
+			title = toggle .. (if count > 0 then "\n" .. plural(count, "sub-worktree") else ""), aria = toggle,
 			actions = { click = "fold=" .. worktree.path },
+		}, {
+			ui.node("icon", { key = "chev", name = if worktree.folded then "chev-r" else "chev" }),
+			if count > 0 then badge("count", tostring(count),
+				if worktree.folded then CHILD_TONES[worktree.childAgent] or "muted" else "muted") else nil,
 		}))
 	end
 	-- Messages Overseer passed to this worktree's session since you last looked at it.
@@ -558,7 +561,7 @@ local function worktreeNode(worktree, activePath)
 		text("subtitle", subtitle, "overseer.worktreeSubtitle"),
 	})
 	local children = { summary }
-	appendTabs(children, worktree.tabs, active, click)
+	if not worktree.folded then appendTabs(children, worktree.tabs, active, click) end
 	return ui.node("col", {
 		key = "w" .. safeKey(worktree.path), role = "overseer.worktree",
 		mark = if active then "active" else nil,
@@ -764,11 +767,14 @@ local function projectNode(model, project)
 				-- Sub-worktrees hang under their parent's group, not inside it, so
 				-- the parent's highlight and hover stay its own. The two sit in one
 				-- lineage so the tree lines can run from the parent's dot to each child.
-				if worktree.children and not worktree.folded then
-					local nested = {}
-					for _, child in ipairs(worktree.children) do
+				-- Folding never hides the sub-worktree you're in.
+				local nested = {}
+				for _, child in ipairs(worktree.children or {}) do
+					if not worktree.folded or child.path == model.activePath then
 						table.insert(nested, worktreeNode(child, model.activePath))
 					end
+				end
+				if #nested > 0 then
 					table.insert(children, ui.node("col", { key = "t" .. safeKey(worktree.path), role = "overseer.lineage" }, {
 						node,
 						ui.node("col", { key = "c", role = "overseer.children" }, nested),
