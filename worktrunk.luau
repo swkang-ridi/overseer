@@ -1,5 +1,6 @@
 -- Read-only discovery uses argv subprocesses; creation and removal run in a terminal.
 local budget = require("./budget")
+local Remote = require("./remote")
 local M = {}
 local TIMEOUT_MS = 15000
 
@@ -27,8 +28,8 @@ function M.folders(path, done)
 	M.spawn({ "find", "-L", path, "-mindepth", "1", "-maxdepth", "1", "-type", "d", "!", "-name", ".*" }, { timeout_ms = 5000 }, done)
 end
 
-local function run(argv, done, cwd)
-	M.spawn(argv, { timeout_ms = TIMEOUT_MS, cwd = cwd }, function(result, cx, err)
+local function run(argv, done)
+	M.spawn(argv, { timeout_ms = TIMEOUT_MS }, function(result, cx, err)
 		if not result then
 			done(nil, "Could not start " .. argv[1] .. ": " .. err, cx)
 		elseif result.timed_out then
@@ -52,12 +53,34 @@ local function command_error(label, result)
 	return label .. ": " .. detail
 end
 
+-- `path` may be on another machine (see remote.luau).
 local function git(path, args, done)
-	local argv = { "git", "--no-optional-locks", "-C", path }
+	local host, dir = Remote.split(path)
+	local argv = { "git", "--no-optional-locks", "-C", dir }
 	for _, arg in ipairs(args) do
 		table.insert(argv, arg)
 	end
-	run(argv, done)
+	run(if host then Remote.argv(host, argv) else argv, done)
+end
+
+-- The folder of every Git repository up to three levels into the home
+-- directory on `host`, hidden folders left out: done(home, paths, err, cx).
+local REPOSITORIES = [[
+printf '%s\n' "$HOME"
+find "$HOME" -maxdepth 4 -name '.?*' ! -name .git -prune -o -type d -name .git -print -prune 2>/dev/null
+]]
+function M.repositories(host, done)
+	run(Remote.argv(host, { "sh", "-c", REPOSITORIES }), function(result, err, cx)
+		if not result then done(nil, nil, err, cx); return end
+		local home, paths = nil, {}
+		for line in string.gmatch(result.stdout, "[^\n]+") do
+			if home then table.insert(paths, (string.gsub(line, "/%.git$", ""))) else home = line end
+		end
+		-- find's own status only says that some folder couldn't be read.
+		if not home then done(nil, nil, command_error("Cannot reach " .. host, result), cx); return end
+		table.sort(paths)
+		done(home, paths, nil, cx)
+	end)
 end
 
 local function find_executable(name)
@@ -121,6 +144,8 @@ local function git_worktrees(path, done)
 		if not result then done(nil, err, cx); return end
 		if result.status ~= 0 then done(nil, command_error("Cannot list worktrees", result), cx); return end
 		local records = parse_git_worktrees(result.stdout)
+		local host = Remote.split(path)
+		for _, record in (if host and records then records else {}) do record.path = Remote.join(host, record.path) end
 		done(records, if records then nil else "Cannot read Git worktree list.", cx)
 	end)
 end
@@ -174,7 +199,9 @@ end
 -- Inspects a folder chosen in the picker. done(project, err, cx, notRepo):
 -- notRepo is true when the folder isn't inside a Git checkout at all.
 function M.inspect(path, done)
-	if type(path) ~= "string" or string.sub(path, 1, 1) ~= "/" or string.find(path, "\0", 1, true) then
+	local host, dir
+	if type(path) == "string" then host, dir = Remote.split(path) end
+	if not dir or string.sub(dir, 1, 1) ~= "/" or string.find(dir, "\0", 1, true) then
 		deferred_error(done, "The folder picker returned an unexpected path.")
 		return
 	end
@@ -197,7 +224,8 @@ function M.inspect(path, done)
 			return
 		end
 		-- pwd -P resolves symlinks in a separate process without changing Tern's cwd.
-		run({ "/bin/pwd", "-P" }, function(physical, physical_err, physical_cx)
+		local pwd = { "/bin/sh", "-c", 'cd "$0" && pwd -P', common_dir }
+		run(if host then Remote.argv(host, pwd) else pwd, function(physical, physical_err, physical_cx)
 			if not physical then
 				done(nil, physical_err, physical_cx)
 				return
@@ -206,7 +234,7 @@ function M.inspect(path, done)
 				done(nil, command_error("Cannot resolve Git common directory", physical), physical_cx)
 				return
 			end
-			local id = output_line(physical.stdout)
+			local id = Remote.join(host, output_line(physical.stdout))
 			git_worktrees(path, function(trees, trees_err, trees_cx)
 				if not trees then
 					done(nil, trees_err, trees_cx)
@@ -229,11 +257,11 @@ function M.inspect(path, done)
 						done(nil, command_error("The primary checkout is unavailable", top), top_cx)
 						return
 					end
-					local checkout = output_line(top.stdout)
+					local checkout = Remote.join(host, output_line(top.stdout))
 					discover_base({ id = id, name = string.match(checkout, "([^/]+)$") or checkout, path = checkout, base = "" }, done)
 				end)
 			end)
-		end, common_dir)
+		end)
 	end)
 end
 

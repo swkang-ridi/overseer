@@ -2,12 +2,12 @@
 -- Adding a project: the folder picker and what happens with the chosen folder.
 local wt = require("./worktrunk")
 local Store = require("./store")
+local Remote = require("./remote")
 
 -- The window's functions.
-local navigator, notificationLabel, report, requireLocal
+local navigator, notificationLabel, report
 local function init(window)
-	navigator, notificationLabel = window.navigator, window.notificationLabel
-	report, requireLocal = window.report, window.requireLocal
+	navigator, notificationLabel, report = window.navigator, window.notificationLabel, window.report
 end
 
 -- AppleScript for macOS's native folder picker; the start folder arrives as an
@@ -29,18 +29,19 @@ end
 
 local picking = false
 -- Defined below; addPicked reopens the picker after a non-repository choice,
--- in either picker (native on macOS, Tern's own elsewhere; see pickProject).
-local pickProject
+-- in either picker (native on macOS, Tern's own elsewhere; see pickLocal).
+local pickLocal
 
-local function addPicked(cx, path)
+-- `host`: the machine `path` is on, when that isn't this one.
+local function addPicked(cx, path, host)
 	wt.inspect(path, function(project, err, nextCx, notRepo)
 		if not nextCx then return end
 		if not project then
-			if notRepo then
+			if notRepo and not host then
 				-- Let them choose again, starting where they were.
 				report(nextCx, err, "Not a Git repository")
 				tern.kv.set("picker-start", path)
-				pickProject(nextCx)
+				pickLocal(nextCx)
 			else
 				report(nextCx, err, "Project not added")
 			end
@@ -56,19 +57,50 @@ local function addPicked(cx, path)
 			report(nextCx, "Check out a branch, then add it again.", "No base branch found")
 			return
 		end
+		project.host = host
 		local all = Store.projects()
 		table.insert(all, project)
 		tern.kv.set("projects", all)
-		tern.kv.set("picker-start", string.match(project.path, "^(.*)/[^/]+$") or project.path)
+		if not host then tern.kv.set("picker-start", string.match(project.path, "^(.*)/[^/]+$") or project.path) end
 		nextCx:toast("info", "Project added", notificationLabel(project.name))
 		navigator(nextCx)
 	end)
 end
 
+-- The Git repositories of another machine, to add one.
+local function pickRemote(cx, host)
+	cx:toast("info", "Looking for repositories", host.name)
+	wt.repositories(host.name, function(home, paths, err, nextCx)
+		if not nextCx then return end
+		if not home then report(nextCx, err, "Couldn't reach " .. host.name); return end
+		local function short(path)
+			return if string.sub(path, 1, #home + 1) == home .. "/" then "~" .. string.sub(path, #home + 1) else path
+		end
+		local items = {}
+		for _, path in paths do
+			table.insert(items, { label = string.match(path, "([^/]+)$"), detail = short(path), icon = "folder", path = path })
+		end
+		table.insert(items, { label = "Type a path…", detail = "A repository that isn't listed", icon = "keyboard" })
+		nextCx:pick({
+			items = items, icon = "folder-open", action = "add", placeholder = "Add a repository on " .. host.name,
+		}):next(function(item, _pickErr, pickedCx)
+			if not item or not pickedCx then return end
+			if item.path then addPicked(pickedCx, Remote.join(host.name, item.path), host); return end
+			pickedCx:prompt({ value = "~/", placeholder = "Repository folder on " .. host.name, icon = "folder-open", action = "add" })
+				:next(function(text, _promptErr, typedCx)
+					if not text or not typedCx then return end
+					local typed = string.gsub(string.gsub(text, "^%s+", ""), "%s+$", "")
+					if string.sub(typed, 1, 1) == "~" then typed = home .. string.sub(typed, 2) end
+					if string.sub(typed, 1, 1) ~= "/" then typed = home .. "/" .. typed end
+					addPicked(typedCx, Remote.join(host.name, typed), host)
+				end)
+		end)
+	end)
+end
+
 -- Opens the folder picker; choosing a Git repository adds it right away.
 -- macOS has a native one (osascript); every other host gets Tern's own.
-function pickProject(cx)
-	if not requireLocal(cx) then return end
+function pickLocal(cx)
 	if picking then
 		cx:toast("info", "Folder picker already open", "Choose a folder or cancel it.")
 		return
@@ -209,6 +241,23 @@ function pickProject(cx)
 		local path = (result.stdout or ""):match("^%s*(.-)%s*$")
 		if #path > 1 then path = path:gsub("/+$", "") end
 		addPicked(nextCx, path)
+	end)
+end
+
+-- Add project: on this machine, or on one Tern is connected to.
+local function pickProject(cx)
+	local items = { { label = "This Mac", icon = "folder" } }
+	for _, host in cx.hosts:list() do
+		if host.kind == "remote" and host.state == "connected" and Remote.destination(host.name) then
+			table.insert(items, { label = host.name, detail = "Over SSH", icon = "server", host = { name = host.name, address = host.address } })
+		end
+	end
+	if #items == 1 then pickLocal(cx); return end
+	cx:pick({
+		items = items, icon = "folder-plus", action = "choose", placeholder = "Where is the repository?",
+	}):next(function(item, _err, nextCx)
+		if not item or not nextCx then return end
+		if item.host then pickRemote(nextCx, item.host) else pickLocal(nextCx) end
 	end)
 end
 
