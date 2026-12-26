@@ -2,6 +2,16 @@
 
 What changed in each Overseer release, newest first. Settings › Help & Diagnostics › Changelog shows the same.
 
+## 2.27.0 (2026-12-26)
+
+### Changed
+
+- Work handed off to Orca takes one row instead of a card with the worktree's name twice and the agent below: the agent's title, when it finished and its state, with the worktree's name under it. Sorted by name, it goes by that title
+
+### Fixed
+
+- A panel with many worktrees came close to Tern's 50 ms limit at every draw, past which Tern pauses its updates. A big draw is now split in two, and handoffs cost less to draw
+
 ## 2.26.0 (2026-12-26)
 
 ### Added

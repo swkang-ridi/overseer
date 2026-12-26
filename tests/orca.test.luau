@@ -49,6 +49,10 @@ Orca.attach(item, found["ssh://me@devbox/work/asking"], { waiting = 4, working =
 equal(#item.tabs, 2, "tabs")
 equal(#tabs, 1, "the session's own list is untouched")
 equal(item.agent, "waiting", "the row's state")
+equal(item.only, nil, "a row of its own beside others")
+item = { tabs = {} }
+Orca.attach(item, found["ssh://me@devbox/work/new"], { waiting = 4 })
+equal(item.only.name, "Task new", "alone, it is the worktree's row")
 
 -- Listing: no Orca, a host it doesn't know, and a real failure.
 local project = { host = { name = "me@devbox" } }

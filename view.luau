@@ -430,7 +430,10 @@ end
 
 local function worktreeNode(worktree, activePath)
 	local branch = worktree.branch or "Detached HEAD"
-	local label = worktree.displayName or branch
+	-- Every node counts (see `ui` above), so a handoff is one row, not a card
+	-- with its worktree's name twice and its agent below.
+	local only = worktree.only
+	local label = worktree.displayName or (only and only.name) or branch
 	local active = activePath == worktree.path
 	local head = {
 		statusMark(worktree),
@@ -475,6 +478,12 @@ local function worktreeNode(worktree, activePath)
 		table.insert(head, badge("deleting", "Deleting", "error"))
 	elseif worktree.checking then
 		table.insert(head, badge("checking", "Checking", "warning"))
+	elseif only then
+		local agent = AGENT_STATUS[only.agent]
+		if only.ended then
+			table.insert(head, text("ended", only.ended, "overseer.tabEnded", { basis = "content", title = "Last finished " .. only.endedAt }))
+		end
+		if agent and agent.label then table.insert(head, badge("state", agent.label, agent.labelTone)) end
 	elseif not worktree.session then
 		table.insert(head, text("open", "Open", "overseer.openHint"))
 	end
@@ -510,6 +519,7 @@ local function worktreeNode(worktree, activePath)
 	-- tell apart worktrees whose branch names share a long ticket prefix. The
 	-- primary checkout's Primary badge already says what it is.
 	local subtitle = if worktree.creating then creatingSubtitle(worktree.creating)
+		elseif only then "Orca · " .. basename(worktree.path)
 		elseif worktree.displayName then branch
 		else basename(worktree.path)
 	-- A sub-worktree also says when its session last finished a turn.
@@ -537,7 +547,7 @@ local function worktreeNode(worktree, activePath)
 		text("subtitle", subtitle, "overseer.worktreeSubtitle"),
 	})
 	local children = { summary }
-	appendTabs(children, worktree.tabs, active, click)
+	if not only then appendTabs(children, worktree.tabs, active, click) end
 	return ui.node("col", {
 		key = "w" .. safeKey(worktree.path), role = "overseer.worktree",
 		mark = if active then "active" else nil,
