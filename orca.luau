@@ -1,7 +1,8 @@
 -- Agents another machine's Orca runs, such as work handed off to it: read with
 -- the `orca` command here, for a project on a host that is also an Orca
 -- environment of the same name. Orca has no command that puts its running
--- terminal in Tern, so a click shows the conversation (conversation.luau).
+-- terminal in Tern, so a click opens a copy (fork.luau) or shows the
+-- conversation (conversation.luau).
 local wt = require("./worktrunk")
 local Remote = require("./remote")
 local Ended = require("./ended")
@@ -20,9 +21,10 @@ local function str(value)
 end
 
 -- `result` of `orca worktree ps --json`, as {[path]: { recent, agents }} with
--- the paths of `host`. An agent is { key, name, state?, at?, id?, terminal?,
--- show }: `at` is when it finished (seconds), `id` its Orca session, `terminal`
--- its handle (a chat has none), `show` the orca arguments that open it.
+-- the paths of `host`. An agent is { key, name, kind?, state?, at?, id?,
+-- terminal?, show }: `kind` is Orca's name for its program, `at` when it
+-- finished (seconds), `id` its Orca session, `terminal` its handle (a chat has
+-- none), `show` the orca arguments that open it.
 function M.parse(result, host, now)
 	local found = {}
 	for _, worktree in (if type(result.worktrees) == "table" then result.worktrees else {}) do
@@ -40,7 +42,7 @@ function M.parse(result, host, now)
 				recent = recent or state ~= nil or (at ~= nil and now - at <= RECENT_S)
 				table.insert(agents, {
 					key = str(agent.orcaSessionId) or address or target,
-					id = str(agent.orcaSessionId), terminal = if terminal then address else nil,
+					id = str(agent.orcaSessionId), kind = str(agent.agentType), terminal = if terminal then address else nil,
 					name = str(agent.conversationName) or str(agent.displayName) or str(agent.agentType) or "Agent",
 					-- Orca keeps what you haven't looked at yet per worktree.
 					state = state or (if at and worktree.unread == true then "done" else nil), at = at,
@@ -149,6 +151,19 @@ function M.read(project, agent, path, limit, done)
 	end)
 end
 
+-- Whether an agent is at work or waiting for you right now: done(busy, cx).
+-- Not when Orca can't say. `agent show` tells it as the list does; `agent read`
+-- says done once it has answered, though a shell it started still runs.
+function M.busy(project, agent, done)
+	run(project, { "agent", "show", agent.id or agent.key }, function(result, _err, cx)
+		local busy = false
+		for _, place in (if result and type(result.places) == "table" then result.places else {}) do
+			busy = busy or STATES[place.state] ~= nil
+		end
+		done(busy, cx)
+	end)
+end
+
 -- Sends an agent what you typed, as typing it in Orca would: done(ok, err, cx).
 -- Orca refuses while the agent shows a permission question.
 function M.send(project, agent, text, done)
@@ -202,6 +217,8 @@ function M.attach(item, handoff, rank, seen)
 		})
 		if state and (rank[state] or 0) > (rank[item.agent] or 0) then item.agent = state end
 	end
+	-- A handoff's one agent names its worktree, also once a session is open.
+	if #handoff.agents == 1 then item.agentName = handoff.agents[1].name end
 	-- Alone in its worktree, as a handoff is: the worktree's row says it all.
 	if not item.session and #item.tabs == 1 then item.only = item.tabs[1] end
 end

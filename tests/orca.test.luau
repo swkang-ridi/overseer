@@ -53,6 +53,7 @@ equal(item.only, nil, "a row of its own beside others")
 item = { tabs = {} }
 Orca.attach(item, found["ssh://me@devbox/work/new"], { waiting = 4 }, {})
 equal(item.only.name, "Task new", "alone, it is the worktree's row")
+equal(item.agentName, "Task new", "and its name")
 
 -- `Done` goes once you read the conversation here, and comes back with a newer end.
 local function doneAfter(seenAt)
@@ -105,6 +106,19 @@ equal(stub.runs[1], "/bin/orca worktree activate --worktree identity:chat --envi
 assert(show(nil, "id-new", { ok = true, result = { focus = { navigated = false } } }), "no window took it")
 equal(Orca.find(found, nil, "id-gone"), nil, "no longer listed")
 equal(select(2, Orca.find(found, nil, "id-old")), "ssh://me@devbox/work/old", "its worktree")
+
+-- Whether it's at work now, for a copy of it.
+local function busy(answer)
+	stub.runs, stub.answer = {}, answer
+	local got
+	Orca.busy(project, Orca.find(found, nil, "id-new"), function(value) got = value end)
+	return got
+end
+equal(busy({ ok = true, result = { places = { { state = "working" } } } }), true, "at work")
+equal(stub.runs[1], "/bin/orca agent show id-new --environment devbox --json", "asks")
+equal(busy({ ok = true, result = { places = { { state = "blocked" } } } }), true, "waiting for you")
+equal(busy({ ok = true, result = { places = { { state = "done" } } } }), false, "finished")
+equal(busy({ ok = false, error = {} }), false, "Orca can't say")
 
 -- Replying goes to a terminal as typed text, to a chat as a message.
 local function send(key, answer)

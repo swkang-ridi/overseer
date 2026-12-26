@@ -2,6 +2,7 @@
 -- it said last, and a reply to it. One tab for all of them; the next agent you
 -- open takes it over. Orca can't put its running terminal in Tern (orca.luau).
 local budget = require("./budget")
+local Fork = require("./fork")
 local Orca = require("./orca")
 local Store = require("./store")
 
@@ -79,6 +80,7 @@ local function dock()
 	end
 	return tern.ui.node("row", { gap = "sm" }, {
 		button("talk-reply", "Reply…", "message", "primary"),
+		button("talk-fork", "Continue in Tern", "terminal", "quiet"),
 		button("talk-orca", "Open in Orca", "open", "quiet"),
 		button("talk-refresh", "Refresh", "refresh", "quiet"),
 	})
@@ -190,6 +192,11 @@ function M.action(cx, act)
 	if not project then report(cx, "Open the agent again from Projects.", "Conversation"); return end
 	if act == "talk-reply" then reply(cx, record, project)
 	elseif act == "talk-refresh" then read(cx, record)
+	elseif act == "talk-fork" then
+		if not Fork.known(record.agent) then report(cx, "Tern has no block for this agent.", "Can't continue here"); return end
+		Fork.open(cx, project, record.agent, record.path, function(nextCx, why)
+			report(nextCx, why or "It's still at work. Try once it's done.", "Can't continue here")
+		end)
 	elseif act == "talk-orca" then
 		Orca.show(project, record.agent, function(nextCx, err)
 			if err then report(nextCx or cx, err, "Orca didn't show it") end
