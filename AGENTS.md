@@ -82,7 +82,7 @@ Tern's plugin KV (`~/Library/Application Support/Tern/plugin-data/overseer/kv.js
 | `sessions` | `{[path]: {id, host, project}}` | Worktree → Tern session binding. A refresh drops bindings of gone worktrees whose session is closed. |
 | `parent-homes` | `{[projectId]: {[branch]: path}}` | The worktree each branch with sub-worktrees was last out in; see Sub-worktrees. |
 | `icebox` | `{[projectId]: {[path]: true}}` | Parked worktrees. `show-icebox` is the header toggle. |
-| `folded` | `{[projectId]: {[path]: true}}` | Collapsed worktrees: their panes' rows and sub-worktrees are hidden. |
+| `folded` | `{[projectId]: {[path]: true}}` | Collapsed worktrees: only the line with their name shows. |
 | `created-worktrees` | `{[projectId]: {paths = {[path]: true}, pending = {[branch]: succeeded}, hidden = {[path]: true}, imported}}` | The worktrees the panel lists (see `managed.luau`). `pending` holds finished creations until a listing gives their path; `hidden` holds what you removed from the panel; `imported` says creations from before this record were read from `ops.log`. |
 | `jobs` | `{[id]: {kind = "create" \| "remove", project, receipt, pane, …}}` | Running creations and deletions; creations also carry `branch`, `displayName?`, `parent?` (the branch a sub-worktree goes under), `source?` (`"branch"` or `"pr"`; none for a new branch), `track?` (the remote branch an existing branch's local one is made from), `pr?` (the pull request's number) and `agentPrompt?`. Persisted so a plugin reload doesn't lose them. |
 | `panel-open`, `panel-share` | `boolean`, `number` | Whether you want the Projects panel shown (the shortcut sets it), and its width as a share of the tab. |
@@ -193,7 +193,7 @@ The panel stays on the left of whichever tab you're looking at, across every ses
 | **Conflicts** | A merge or rebase is stuck |
 | **Creating** | Setup is running; the row says how long and which step |
 | **Needs you?** | Setup is asking a question, or has printed nothing for a minute; click to see it |
-| ⌄ · › | Click to collapse · expand the worktree: its panes' rows and its sub-worktrees. A number beside it counts the sub-worktrees |
+| ⌄ · › | Click to collapse the worktree to its name's line, hiding the line below it, its panes' rows and its sub-worktrees · expand it. A number beside it counts the sub-worktrees |
 | **2 new** | Overseer messages for this worktree's agent since you last looked |
 | **Worktree gone** | Removed outside Overseer; its session is still open |
 | PR icon · Linear logo | The PR's state · the ticket the branch names (`feat/ENG-123-…`). With **Pull request number** on in Settings, a **PR#1234** label in the PR's state color comes first |

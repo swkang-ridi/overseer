@@ -2,6 +2,12 @@
 
 What changed in each Overseer release, newest first. Settings › Help & Diagnostics › Changelog shows the same.
 
+## 2.33.1 (2026-12-26)
+
+### Changed
+
+- A collapsed worktree shows only its name's line; its directory or branch, on the second line, folds away too. Worktrees without a session can be collapsed as well
+
 ## 2.33.0 (2026-12-26)
 
 ### Added
