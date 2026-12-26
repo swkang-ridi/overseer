@@ -112,6 +112,8 @@ Turn on **agent coordination** from a project's right-click menu and their agent
 
 Connect Tern to the machine (**Add remote host…**), then add a repository there with **+** in the panel's header. Add its worktrees with **Add existing worktree…** on the project's menu; clicking one opens a session on that machine. Overseer reads them over `ssh`, so `ssh <host>` has to work without asking for a password. The machine needs only `git`. Create and delete worktrees there yourself for now.
 
+Work handed off to that machine's Tern shows by itself too: start a session there with an agent in a worktree of the project, for example `tern new session --cwd <worktree> -- claude`, and the worktree appears with that session, whatever its agent is doing.
+
 If the machine is also paired with [Orca](https://onorca.dev) on this Mac under the same name, the worktrees its agents worked in over the last 3 days show by themselves, with what each agent is doing. Click a finished one to go on with a copy of its conversation in Tern, in a Claude Code, Codex or omp block on that machine; the original stays in Orca. One still at work shows its conversation, where you can reply; **Open in Orca** goes to the agent itself.
 
 ## Visualize a PR

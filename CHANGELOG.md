@@ -2,6 +2,12 @@
 
 What changed in each Overseer release, newest first. Settings › Help & Diagnostics › Changelog shows the same.
 
+## 2.30.0 (2026-12-26)
+
+### Added
+
+- **Work started on another machine's Tern shows by itself.** When a script or an agent starts a session there with a command, such as `tern new session … -- claude`, in a worktree of one of your remote projects, the worktree joins the panel within seconds. Clicking it opens that session, with its agent still at work. **Remove from Projects** keeps it out
+
 ## 2.29.0 (2026-12-26)
 
 ### Added
