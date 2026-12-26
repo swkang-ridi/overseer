@@ -379,9 +379,12 @@ end
 local SLOW_DRAW_MS = 35
 local slowDrawLogged = -60000
 -- Handing the panel to Tern takes most of a big draw. Once that took this long,
--- it gets a callback, so a budget, of its own; `showing` is the newest one due.
-local HEAVY_SET_MS = 12
-local lastSetMs = 0
+-- it gets a callback, so a budget, of its own from then on: the same panel
+-- takes 3 to 5 times longer at one moment than at another, so a quick one says
+-- nothing about the next. So does a draw whose first half was slow. `showing`
+-- is the newest one due.
+local HEAVY_SET_MS, SLOW_HALF_MS = 12, 10
+local heavy = false
 local showing = nil
 
 local function draw(cx)
@@ -408,17 +411,17 @@ local function draw(cx)
 		showCx.canvas:set(pane, { view = tree })
 		rendered[pane] = signature
 		local finished = tern.now()
-		lastSetMs = finished - setStart
+		heavy = heavy or finished - setStart >= HEAVY_SET_MS
 		local took = math.max(prepared - started, finished - callbackStart)
 		if took < SLOW_DRAW_MS or finished - slowDrawLogged < 60000 then return end
 		slowDrawLogged = finished
 		tern.log.warn(string.format(
 			"Overseer: slow draw %.0f ms (slot %.0f, model %.0f, encode %.0f, render %.0f, canvas %.0f; %d bytes)",
-			took, modelStart - started, encodeStart - modelStart, renderStart - encodeStart, prepared - renderStart, lastSetMs, #signature))
+			took, modelStart - started, encodeStart - modelStart, renderStart - encodeStart, prepared - renderStart, finished - setStart, #signature))
 	end
 	showing = nil
 	-- A paused timer hook wouldn't run the second half until the pause ends.
-	if lastSetMs < HEAVY_SET_MS or timerPaused() then show(cx, started); return end
+	if timerPaused() or not (heavy or prepared - started >= SLOW_HALF_MS) then show(cx, started); return end
 	showing = show
 	budget.later("show panel", 0, function(nextCx)
 		-- A newer draw took its place, or the panel closed.

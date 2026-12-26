@@ -8,6 +8,10 @@ What changed in each Overseer release, newest first. Settings › Help & Diagnos
 
 - **Read a handoff's conversation in Tern.** Clicking work handed off to Orca opens a tab with what its agent said, at its latest reply, and keeps it up to date while you look. **Reply…** sends the agent a message, **Open in Orca** goes to the agent itself, as a click did before; **Show in Orca** on the row's menu does too. Reading one clears its **Done**
 
+### Fixed
+
+- A big panel could still be drawn in one piece, close to Tern's 50 ms limit, when the draw before it happened to be quick
+
 ## 2.27.0 (2026-12-26)
 
 ### Changed
