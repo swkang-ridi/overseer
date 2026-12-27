@@ -2,6 +2,16 @@
 
 What changed in each Overseer release, newest first. Settings › Help & Diagnostics › Changelog shows the same.
 
+## 2.37.0 (2026-12-27)
+
+### Added
+
+- **A collapsed project shows its agents' state** beside its name, as a collapsed group does: a turning ring while one works, or the mark of the one that most needs you
+
+### Changed
+
+- **Groups go anywhere**: drag a group by its name between any projects, even when it's the only one. Groups no longer stand above the other projects; a new one stands where its first project was, and **Ungroup** and **No group** leave projects where they are
+
 ## 2.36.0 (2026-12-27)
 
 ### Added

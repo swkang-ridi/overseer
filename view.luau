@@ -73,16 +73,19 @@ function View.projectId(node)
 	return unhex(type(node) == "string" and node:match("%.p(%x+)%.header$") or nil)
 end
 
--- The project a drag moved, from its card's id.
-function View.movedProject(item)
-	return unhex(type(item) == "string" and item:match("p(%x+)$") or nil)
-end
-
 -- A group's name, from the id of its card (`g<hex>`) or of a node right in it.
--- Nil for the projects in none.
 function View.groupName(node)
 	if type(node) ~= "string" then return nil end
 	return unhex(node:match("%f[%w]g(%x+)%.%a+$") or node:match("%f[%w]g(%x+)$"))
+end
+
+-- The project ({ project = id }) or group ({ group = name }) whose card has
+-- this id: what a drag moved, or the project it was let go on.
+function View.card(node)
+	local id = unhex(type(node) == "string" and node:match("%f[%w]p(%x+)$") or nil)
+	if id then return { project = id } end
+	local name = View.groupName(node)
+	return if name then { group = name } else nil
 end
 
 -- A tab row's worktree path and pane id, from its node id (`…w<hex>.tab<pane>`).
@@ -737,7 +740,14 @@ local function confirmationNode(request, deleteBranches)
 	return ui.card(copy.title, body, { key = "confirmation", role = "overseer.confirmation", tone = copy.tone, icon = copy.icon })
 end
 
-local function projectNode(model, project)
+-- What's folded away still says how its agents are: the state that most needs
+-- you, beside the name.
+local function foldedMark(folded, agent)
+	local status = folded and AGENT_STATUS[agent]
+	return if status then ui.el("div", { key = "status", role = status.role, title = status.title }) else nil
+end
+
+local function projectNode(model, project, grouped)
 	local collapsed = model.collapsed and model.collapsed[project.id]
 	local menu = { { id = "add-worktree", label = "Add existing worktree…", icon = "folder-plus" } }
 	if not project.host then
@@ -783,6 +793,9 @@ local function projectNode(model, project)
 			}),
 		}),
 	}
+	-- After the count. Inserted, as a nil among the children would end them there.
+	local mark = foldedMark(collapsed, project.agent)
+	if mark then table.insert(children[1].c, 3, mark) end
 	if project.error then
 		table.insert(children, ui.card("Couldn't list worktrees", {
 			ui.node("text", { key = "message", spans = { ui.span(project.error, "mono") }, wrap = "char" }),
@@ -831,15 +844,16 @@ local function projectNode(model, project)
 	end
 	return ui.node("col", {
 		key = "p" .. safeKey(project.id), role = "overseer.project",
-		-- Takes a project dragged here from another group.
-		drop = if #model.groups > 0 then "drop-project" else nil,
+		-- Takes a project or group dragged here from another container.
+		drop = if grouped then "drop-project" else nil,
 	}, children)
 end
 
 local function groupNode(model, group)
 	local key = "g" .. safeKey(group.name)
-	local agent = group.folded and AGENT_STATUS[group.agent]
 	local children = {
+		-- The space above a group takes what goes there, not in the group.
+		ui.el("div", { key = "above", role = "overseer.groupAbove", drop = "drop-above" }),
 		ui.node("row", {
 			key = "header", role = "overseer.groupHeader", drop = "drop-group",
 			actions = { menu = {
@@ -857,14 +871,14 @@ local function groupNode(model, group)
 				text("name", group.name, "overseer.projectName"),
 			}),
 			badge("count", tostring(#group.projects), "muted", plural(#group.projects, "project")),
-			if agent then ui.el("div", { key = "status", role = agent.role, title = agent.title }) else nil,
+			foldedMark(group.folded, group.agent),
 		}),
 	}
 	if not group.folded then
 		local projects = {}
-		for _, project in group.projects do table.insert(projects, projectNode(model, project)) end
+		for _, project in group.projects do table.insert(projects, projectNode(model, project, true)) end
 		-- Even a lone one can be dragged out.
-		table.insert(children, ui.node("col", { key = "projects", role = "overseer.groupProjects", drag = "move-project" }, projects))
+		table.insert(children, ui.node("col", { key = "projects", role = "overseer.groupProjects", drag = "move-item" }, projects))
 	end
 	return ui.node("col", { key = key, role = "overseer.group", mark = if group.folded then "folded" else nil }, children)
 end
@@ -942,7 +956,7 @@ function View.render(model)
 			action = notice.action, label = notice.label,
 		}))
 	end
-	if #model.projects + #model.groups == 0 then
+	if #model.items == 0 then
 		table.insert(children, ui.node("empty", {
 			key = "empty", icon = "folder-plus", title = "Your repositories, in one place.",
 			text = "Add a project to create worktrees and see their Tern tabs. Worktrees made elsewhere stay as they are and aren't listed.",
@@ -950,27 +964,33 @@ function View.render(model)
 			button("add", "Add your first project", "add", { variant = "primary", icon = "folder-plus" }),
 		}))
 	end
-	-- Tern moves a dragged project itself and reports only where it was let go.
-	local grouped = #model.groups > 0
-	if grouped then
-		local groups = {}
-		for _, group in model.groups do table.insert(groups, groupNode(model, group)) end
-		table.insert(children, ui.node("col", {
-			key = "groups", role = "overseer.groups", drag = if #groups > 1 then "move-group" else nil,
-		}, groups))
+	-- Tern moves a dragged project or group itself and reports only where it was
+	-- let go. Within its `drag` container it can only change places, so each run
+	-- of groups, and of projects in none, is a container of its own: a project
+	-- can then land in any group, and a group between any projects.
+	local grouped = false
+	for _, item in model.items do grouped = grouped or item.name ~= nil end
+	local runs = {}
+	for _, item in model.items do
+		local ofGroups = item.name ~= nil
+		local run = runs[#runs]
+		if not run or run.ofGroups ~= ofGroups then
+			run = { ofGroups = ofGroups, nodes = {} }
+			table.insert(runs, run)
+		end
+		table.insert(run.nodes, if ofGroups then groupNode(model, item) else projectNode(model, item.projects[1], grouped))
 	end
-	if #model.projects > 0 then
-		local projects = {}
-		for _, project in model.projects do table.insert(projects, projectNode(model, project)) end
+	for index, run in runs do
 		table.insert(children, ui.node("col", {
-			key = "projects", role = "overseer.projects", drag = if grouped or #projects > 1 then "move-project" else nil,
-		}, projects))
+			key = "run" .. tostring(index), role = if run.ofGroups then "overseer.groups" else "overseer.projects",
+			drag = if grouped or #run.nodes > 1 then "move-item" else nil,
+		}, run.nodes))
 	end
 	-- The rest of the panel takes a project out of its group. Its place in the
 	-- group closes as it leaves, so what's below moves up from under the pointer.
 	if grouped then
 		-- Not a `col`: Tern hides an empty one.
-		table.insert(children, ui.el("div", { key = "rest", role = "overseer.rest", drop = "drop-loose" }))
+		table.insert(children, ui.el("div", { key = "rest", role = "overseer.rest", drop = "drop-last" }))
 	end
 	return ui.node("col", { key = "overseer", role = "overseer.navigator" }, children)
 end

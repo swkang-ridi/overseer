@@ -21,6 +21,7 @@
    whichever is under the pointer, and over a gap it would go back. */
 .sf-main [data-role='overseer.projects'],
 .sf-main [data-role='overseer.groupProjects'],
+.sf-main [data-role='overseer.groups'],
 .sf-main [data-role='overseer.group'] {
   gap: 0;
 }
@@ -28,9 +29,13 @@
   margin-top: -5px;
 }
 .sf-main [data-role='overseer.groups'] {
-  gap: 5px;
+  margin-top: -8px;
+}
+.sf-main [data-role='overseer.groupAbove'] {
+  height: 8px;
 }
 .sf-main [data-role='overseer.groups'] + [data-role='overseer.projects'],
+.sf-main [data-role='overseer.projects'] + [data-role='overseer.groups'],
 .sf-main [data-role='overseer.rest'] {
   margin-top: -10px;
 }
@@ -55,13 +60,22 @@
 }
 /* A project let go on the header joins the group, and one let go below them
    all leaves its own, so these light up, in place of Tern's line above or
-   below them. Tern draws that line in the container the project comes from. */
+   below them. Tern draws that line in the container the project comes from.
+   A group let go on another one takes its place, so all of that one does. */
 .sf-main [data-role='overseer.groupHeader'].sf-drop-at {
   background: rgb(from var(--accent) r g b / 18%);
 }
 .sf-main [data-role='overseer.rest'].sf-drop-at {
   background: rgb(from var(--accent) r g b / 9%);
 }
+.sf-main:has([data-role='overseer.group'].sf-lifted) [data-role='overseer.groupHeader'].sf-drop-at {
+  background: none;
+}
+.sf-main:has([data-role='overseer.group'].sf-lifted) [data-role='overseer.group']:has(.sf-drop-at) {
+  border-radius: 10px;
+  background: rgb(from var(--accent) r g b / 9%);
+}
+.sf-main:has([data-role='overseer.group'].sf-lifted):has([data-role='overseer.group'] .sf-drop-at) .sf-drop-mark,
 .sf-main:has([data-role='overseer.groupHeader'].sf-drop-at, [data-role='overseer.rest'].sf-drop-at) .sf-drop-mark {
   display: none;
 }
