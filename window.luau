@@ -2340,7 +2340,7 @@ local function openLink(cx, url)
 	openInTab(cx, url)
 end
 
--- The count beside a worktree's PR icon: its open pull requests, to open one.
+-- The count of a worktree's pull requests: a list of them, to open one.
 local function pickPullRequest(cx, path)
 	local project, worktree = findWorktree(path)
 	local items = if project then Pulls.items(cache[project.id], worktree) else {}

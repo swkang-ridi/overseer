@@ -1,6 +1,7 @@
 -- The other open pull requests of a worktree. Its row shows the one of the
 -- branch checked out there; work that moves from branch to branch in one
--- worktree leaves more behind, counted beside it and listed on a click.
+-- worktree leaves more behind, and then their count shows instead, which lists
+-- them all on a click.
 local M = {}
 
 -- {[path] = {pull request, …}} for `entry`, a project's cache: your open pull

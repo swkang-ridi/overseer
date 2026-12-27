@@ -517,7 +517,25 @@ local function worktreeNode(worktree, activePath)
 	-- with a click (an HTML button would take Tern's chip look).
 	local links = {}
 	local pr = worktree.pr and PR_STATES[worktree.pr.state]
-	if pr then
+	-- With others, from branches this worktree had checked out before or a
+	-- second one of its branch (see pulls.luau), only their count shows, its
+	-- own included and in its own's state color.
+	if worktree.otherPrs then
+		local count = #worktree.otherPrs + (if pr then 1 else 0)
+		local lines = { plural(count, "pull request") .. " from this worktree" }
+		if pr then
+			table.insert(lines, "#" .. tostring(worktree.pr.number) .. " · " .. pr.label .. " · this branch")
+		end
+		for _, other in worktree.otherPrs do
+			table.insert(lines, "#" .. tostring(other.number) .. " · " .. PR_STATES[other.state].label .. " · " .. other.title)
+		end
+		table.insert(links, ui.node("badge", {
+			key = "otherPrs", role = if pr then pr.labelRole else "overseer.otherPrs",
+			tone = if pr then "accent" else "muted",
+			text = if count > 1 then "+" .. tostring(count) else "1 PR",
+			title = table.concat(lines, "\n"), actions = { click = "pull-requests=" .. worktree.path },
+		}))
+	elseif pr then
 		local summary = "#" .. tostring(worktree.pr.number) .. " · " .. pr.label
 		local open = "link=" .. worktree.pr.url
 		if worktree.prLabel then
@@ -529,20 +547,6 @@ local function worktreeNode(worktree, activePath)
 		table.insert(links, ui.el("div", {
 			key = "pr", role = pr.role, title = summary .. " — open on GitHub",
 			aria = "Pull request " .. summary, actions = { click = open },
-		}))
-	end
-	-- From other branches this worktree had checked out, or a second one of
-	-- its branch (see pulls.luau).
-	if worktree.otherPrs then
-		local count = #worktree.otherPrs
-		local lines = { plural(count, if pr then "more open pull request" else "open pull request") .. " from this worktree" }
-		for _, other in worktree.otherPrs do
-			table.insert(lines, "#" .. tostring(other.number) .. " · " .. PR_STATES[other.state].label .. " · " .. other.title)
-		end
-		table.insert(links, ui.node("badge", {
-			key = "otherPrs", role = "overseer.otherPrs", tone = "muted",
-			text = if pr then "+" .. tostring(count) else plural(count, "PR"),
-			title = table.concat(lines, "\n"), actions = { click = "pull-requests=" .. worktree.path },
 		}))
 	end
 	if worktree.ticket then

@@ -88,7 +88,7 @@ That's it. Tern downloads Overseer into its own plugins folder and loads it; no 
 | **Creating** | Setup running; **Needs you?** if it's asking something |
 | 🧊 | Parked in the Ice Box |
 | PR icon · Linear logo | The branch's PR state (with its number, if turned on in Settings) · its ticket |
-| **+3** · **1 PR** | Your other open PRs from branches this worktree had checked out; click to list them |
+| **+4** · **1 PR** | The worktree has several PRs, from its branch and others it had checked out · one, from another branch; click to list them |
 
 </td>
 </tr>

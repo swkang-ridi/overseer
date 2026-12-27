@@ -2,6 +2,12 @@
 
 What changed in each Overseer release, newest first. Settings › Help & Diagnostics › Changelog shows the same.
 
+## 2.35.1 (2026-12-27)
+
+### Changed
+
+- A worktree with several pull requests shows only their count, **+4**, in the color of its own branch's one, in place of that one's number and icon. Click it to list them all
+
 ## 2.35.0 (2026-12-27)
 
 ### Added
