@@ -105,6 +105,9 @@ class LuauTests(unittest.TestCase):
     def test_lineage(self):
         self.run_tests("lineage", worktrunk=LINEAGE_WORKTRUNK, oplog="return { write = function() end }\n")
 
+    def test_pulls(self):
+        self.run_tests("pulls")
+
     def test_sort(self):
         self.run_tests("sort")
 

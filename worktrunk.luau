@@ -315,6 +315,44 @@ function M.created(project, done)
 	end)
 end
 
+-- The branches each worktree has had checked out, from Git's own record of
+-- its checkouts: done({[path] = {[branch] = true}}, err, cx). `paths` are all
+-- on one machine. Commits checked out by hash are in there too.
+local VISITED = [[
+i=0
+for d; do
+	i=$((i + 1))
+	git --no-optional-locks -C "$d" reflog show --format=%gs HEAD 2>/dev/null |
+		awk -v i="$i" '/^checkout: moving from [^ ]+ to [^ ]+$/ && !seen[$0]++ { print i, $4, $6 }'
+done
+]]
+function M.parse_visited(text, paths)
+	local visited = {}
+	for index, from, to in string.gmatch(text, "(%d+) (%S+) (%S+)\n") do
+		local path = paths[tonumber(index)]
+		if path then
+			visited[path] = visited[path] or {}
+			visited[path][from], visited[path][to] = true, true
+		end
+	end
+	return visited
+end
+
+function M.visited(paths, done)
+	local host = nil
+	local argv = { "/bin/sh", "-c", VISITED, "visited" }
+	for _, path in ipairs(paths) do
+		local dir
+		host, dir = Remote.split(path)
+		table.insert(argv, dir)
+	end
+	run(if host then Remote.argv(host, argv) else argv, function(result, err, cx)
+		if not result then done(nil, err, cx)
+		elseif result.status ~= 0 then done(nil, command_error("Cannot read earlier branches", result), cx)
+		else done(M.parse_visited(result.stdout, paths), nil, cx) end
+	end)
+end
+
 local function parse_status(stdout)
 	if stdout ~= "" and string.sub(stdout, -1) ~= "\0" then return nil end
 	local changes = { staged = false, modified = false, untracked = false, renamed = false, deleted = false }
@@ -906,7 +944,18 @@ function M.resolve_pull_request(project, number, done)
 	end)
 end
 
-local PR_FIELDS = "nodes { ... on PullRequest { number state isDraft url updatedAt headRefName } }"
+local PR_FIELDS = "nodes { ... on PullRequest { number title state isDraft url updatedAt headRefName baseRefName } }"
+
+-- A GitHub pull request as the panel uses it.
+local function pull_request(pr)
+	return {
+		number = pr.number, title = pr.title, url = pr.url, branch = pr.headRefName, base = pr.baseRefName,
+		state = if pr.state == "MERGED" then "merged"
+			elseif pr.state == "CLOSED" then "closed"
+			elseif pr.isDraft then "draft"
+			else "open",
+	}
+end
 
 -- Several PRs can share a head branch (reopened, recreated). Prefer an open
 -- one; otherwise the most recently updated. GitHub's `head:` search can also
@@ -922,19 +971,14 @@ local function pick_pr(nodes, branch)
 			end
 		end
 	end
-	if not best then return nil end
-	local state = if best.state == "MERGED" then "merged"
-		elseif best.state == "CLOSED" then "closed"
-		elseif best.isDraft then "draft"
-		else "open"
-	return { number = best.number, state = state, url = best.url }
+	return if best then pull_request(best) else nil
 end
 
--- Looks up the pull request for each branch with one GitHub GraphQL request,
--- through the user's authenticated `gh`. Matches by head branch name, so PRs
--- whose branch was deleted after merging are still found.
--- done(map of branch -> { number, state = draft|open|merged|closed, url }, err, cx)
--- An empty map means "nothing to show" (no branches or not a GitHub repository).
+-- Looks up the pull request for each branch, and your open ones, with one
+-- GitHub GraphQL request, through the user's authenticated `gh`. Matches by
+-- head branch name, so PRs whose branch was deleted after merging are still found.
+-- done({[branch] = pull request}, err, cx, { your open pull request, … }), the
+-- last updated first. Nothing in either when it isn't a GitHub repository.
 function M.pull_requests(project, branches, done)
 	local gh = find_executable("gh")
 	if not gh then
@@ -944,9 +988,10 @@ function M.pull_requests(project, branches, done)
 	git(project.path, { "remote", "get-url", "origin" }, function(remote, err, cx)
 		if not remote then done(nil, err, cx); return end
 		local owner, name = github_repo(output_line(remote.stdout))
-		if remote.status ~= 0 or not owner or #branches == 0 then done({}, nil, cx); return end
-		local declarations, fields = {}, {}
-		local argv = { gh, "api", "graphql" }
+		if remote.status ~= 0 or not owner then done({}, nil, cx, {}); return end
+		local declarations = { "$mine: String!" }
+		local fields = { "mine: search(query: $mine, type: ISSUE, first: 100) { " .. PR_FIELDS .. " }" }
+		local argv = { gh, "api", "graphql", "-f", "mine=repo:" .. owner .. "/" .. name .. " is:pr is:open author:@me sort:updated-desc" }
 		for index, branch in ipairs(branches) do
 			-- Search strings travel as GraphQL variables: branch names need no escaping.
 			table.insert(declarations, "$q" .. index .. ": String!")
@@ -969,7 +1014,11 @@ function M.pull_requests(project, branches, done)
 				local hits = value.data["b" .. index]
 				found[branch] = pick_pr(type(hits) == "table" and hits.nodes or nil, branch)
 			end
-			done(found, nil, next_cx)
+			local mine = {}
+			for _, pr in (if type(value.data.mine) == "table" then value.data.mine.nodes or {} else {}) do
+				if type(pr) == "table" and type(pr.number) == "number" then table.insert(mine, pull_request(pr)) end
+			end
+			done(found, nil, next_cx, mine)
 		end)
 	end)
 end

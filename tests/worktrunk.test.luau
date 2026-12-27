@@ -64,6 +64,10 @@ found = Worktrunk.parse_programs("12\t1\t02:00\tclaude\t7\t/w/task\tclaude\n15\t
 assert(found[TASK][1].command == "python fit.py")
 assert(next(Worktrunk.parse_programs("", { TASK })) == nil)
 
+local visited = Worktrunk.parse_visited("1 main fix/a\n1 fix/a 1a2b3c\n3 x y\n9 gone gone\n", { "/w/a", "/w/b", "/w/c" })
+assert(visited["/w/a"]["main"] and visited["/w/a"]["fix/a"] and visited["/w/a"]["1a2b3c"], "both ends of each checkout")
+assert(visited["/w/b"] == nil and visited["/w/c"].y, "each under its own worktree")
+
 -- Only a branch whose pull requests are all done, one of them merged.
 local merged = Worktrunk.parse_merged({
 	b1 = { nodes = {

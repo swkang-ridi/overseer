@@ -2,6 +2,16 @@
 
 What changed in each Overseer release, newest first. Settings › Help & Diagnostics › Changelog shows the same.
 
+## 2.35.0 (2026-12-27)
+
+### Added
+
+- **All of a worktree's pull requests**: when you moved from branch to branch in one worktree, **+3** beside its PR icon counts your other open pull requests from there. Click it to list them, by the branch they go into, and open one. A worktree whose own branch has no pull request shows **1 PR** instead
+
+### Fixed
+
+- A pull request opened from the panel gets a tab of its own again; Tern's GitHub view split the tab you were in
+
 ## 2.34.0 (2026-12-27)
 
 ### Added
