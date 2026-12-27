@@ -254,6 +254,9 @@ local function details(worktree, branch)
 	end
 	local pr = worktree.pr and PR_STATES[worktree.pr.state]
 	if pr then table.insert(lines, "PR #" .. tostring(worktree.pr.number) .. " · " .. pr.label) end
+	if worktree.otherPrs then
+		table.insert(lines, plural(#worktree.otherPrs, if pr then "more open PR" else "open PR") .. " from this worktree")
+	end
 	if worktree.session then
 		local panes = #(worktree.tabs or {})
 		local agent = AGENT_STATUS[worktree.agent]
@@ -526,6 +529,20 @@ local function worktreeNode(worktree, activePath)
 		table.insert(links, ui.el("div", {
 			key = "pr", role = pr.role, title = summary .. " — open on GitHub",
 			aria = "Pull request " .. summary, actions = { click = open },
+		}))
+	end
+	-- From other branches this worktree had checked out, or a second one of
+	-- its branch (see pulls.luau).
+	if worktree.otherPrs then
+		local count = #worktree.otherPrs
+		local lines = { plural(count, if pr then "more open pull request" else "open pull request") .. " from this worktree" }
+		for _, other in worktree.otherPrs do
+			table.insert(lines, "#" .. tostring(other.number) .. " · " .. PR_STATES[other.state].label .. " · " .. other.title)
+		end
+		table.insert(links, ui.node("badge", {
+			key = "otherPrs", role = "overseer.otherPrs", tone = "muted",
+			text = if pr then "+" .. tostring(count) else plural(count, "PR"),
+			title = table.concat(lines, "\n"), actions = { click = "pull-requests=" .. worktree.path },
 		}))
 	end
 	if worktree.ticket then

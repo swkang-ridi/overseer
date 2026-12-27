@@ -17,6 +17,7 @@ local Remote = require("./remote")
 local Ended = require("./ended")
 local Sort = require("./sort")
 local Adopt = require("./adopt")
+local Pulls = require("./pulls")
 
 local cache = {}
 -- Helper liveness probes: job id -> true while `kill -0` runs; dead[id] once it failed.
@@ -187,12 +188,14 @@ local function model(cx)
 		}
 		local ownerOf = Rails.owners(entry, creatingParents[project.id])
 		local items, byPath = {}, {}
+		local otherPrs = if entry then Pulls.others(entry) else {}
 		for _, worktree in (entry and entry.worktrees or {}) do
 			local item = table.clone(worktree)
 			item.deleting = removing(worktree.path, jobs)
 			item.checking = removalChecks[worktree.path] ~= nil
 			item.displayName = names[project.id] and names[project.id][worktree.path]
 			item.pr = not worktree.is_main and worktree.branch and entry.prs and entry.prs[worktree.branch] or nil
+			item.otherPrs = otherPrs[worktree.path]
 			item.ticket = ticketFor(project, worktree)
 			item.parentLink = worktree.branch and entry.parents and entry.parents[worktree.branch] or nil
 			local session = Store.boundSession(worktree.path, sessions, bindings)
@@ -517,19 +520,28 @@ end
 -- origin they simply don't appear. Stale results stay visible until a lookup
 -- succeeds again.
 local function refreshPullRequests(project, entry)
-	local branches = {}
+	local branches, paths = {}, {}
 	for _, tree in entry.worktrees do
-		if tree.branch and not tree.is_main then table.insert(branches, tree.branch) end
+		if not tree.is_main then
+			table.insert(paths, tree.path)
+			if tree.branch then table.insert(branches, tree.branch) end
+		end
 	end
+	if #paths == 0 then return end
 	table.sort(branches)
 	local key = table.concat(branches, "\0")
 	if key == entry.prKey and entry.prAt and tern.now() - entry.prAt < PR_REFRESH_MS then return end
 	local mark = claim(entry, "prLoading", project, "GitHub PR lookup")
 	if not mark then return end
-	wt.pull_requests(project, branches, function(found, err, cx)
+	wt.visited(paths, function(visited, err, cx)
+		entry.visited = visited or entry.visited
+		track(project, entry, "Earlier branches", visited ~= nil, err)
+		if cx then redraw(cx) end
+	end)
+	wt.pull_requests(project, branches, function(found, err, cx, mine)
 		release(entry, "prLoading", mark)
 		entry.prAt = tern.now()
-		if found then entry.prs, entry.prKey = found, key end
+		if found then entry.prs, entry.mine, entry.prKey = found, mine, key end
 		track(project, entry, "GitHub PR lookup", found ~= nil, err)
 		if cx then redraw(cx) end
 		if found and cx and not entry.remote then Rails.railsAfterPullRequests(cx, project, entry) end
@@ -1339,15 +1351,15 @@ local function paneOpen(cx, id)
 	return false
 end
 
--- `cx:open` puts a URL in a browser split beside the focused pane whatever
--- `how` says, so the new browser pane moves to a new tab (the panel follows it
--- there). Returns that pane.
+-- `cx:open` puts a URL in a split beside the focused pane whatever `how` says
+-- (a pull request in Tern's own GitHub block, other pages in a browser one),
+-- so the new pane moves to a new tab (the panel follows it there). Returns that pane.
 local function openInTab(cx, url)
 	local before = {}
 	for _, pane in cx.session:panes() do before[pane.pane] = true end
 	cx:open(url, "tab")
 	for _, pane in cx.session:panes() do
-		if not before[pane.pane] and pane.kind == "browser" then
+		if not before[pane.pane] then
 			cx.layout:move_to_new_tab(pane.pane)
 			return pane.pane
 		end
@@ -2328,6 +2340,18 @@ local function openLink(cx, url)
 	openInTab(cx, url)
 end
 
+-- The count beside a worktree's PR icon: its open pull requests, to open one.
+local function pickPullRequest(cx, path)
+	local project, worktree = findWorktree(path)
+	local items = if project then Pulls.items(cache[project.id], worktree) else {}
+	if #items == 0 then report(cx, "No pull request found. Refresh Projects."); return end
+	cx:pick({
+		items = items, icon = "merge", action = "open", placeholder = "Open a pull request of this worktree…",
+	}):next(function(item, _err, nextCx)
+		if item and nextCx then openLink(nextCx, item.url) end
+	end)
+end
+
 -- Open on the Worktree created toast: the job knew only the branch
 -- (`<branch>:<project id>`; a branch name can't hold a colon), so find its path.
 local function openBranch(cx, value)
@@ -2355,6 +2379,9 @@ local function canvasAction(ev, cx)
 		return
 	elseif ev.act == "link" then
 		openLink(cx, ev.value)
+		return
+	elseif ev.act == "pull-requests" then
+		pickPullRequest(cx, ev.value)
 		return
 	elseif ev.act == "toggle-awake" then
 		awake.toggle(cx)
@@ -2457,7 +2484,7 @@ local CANVAS_ACTIONS = {}
 for _, act in {
 	"settings", "add", "refresh", "collapse", "create", "open-worktree", "link", "icebox-add", "icebox-remove",
 	"toggle-icebox", "remove-project", "visualize", "rename", "add-worktree", "remove-worktree", "show-worktree",
-	"cleanup", "cleanup-pick", "cleanup-folder",
+	"cleanup", "cleanup-pick", "cleanup-folder", "pull-requests",
 	"close-session", "delete-worktree", "confirm", "confirm-all", "cancel", "tab", "fold", "move-under", "make-top-level",
 	"make-lead", "create-child", "coordination-on", "coordination-off", "open-branch", "restore-project",
 	"toggle-awake", "awake-on", "awake-auto", "awake-off", "connect",
