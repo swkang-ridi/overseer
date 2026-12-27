@@ -2,6 +2,12 @@
 
 What changed in each Overseer release, newest first. Settings › Help & Diagnostics › Changelog shows the same.
 
+## 2.36.0 (2026-12-27)
+
+### Added
+
+- **Project groups**: put projects under a name of your own with **Move to group…** on a project's right-click menu, or drag them in and out. Groups stand above the other projects and can be dragged into another order. Fold one with its chevron: its name then shows the state of the agent in it that most needs you. Right-click a group to rename or ungroup it
+
 ## 2.35.2 (2026-12-27)
 
 ### Fixed

@@ -35,6 +35,15 @@ function M.label(seconds)
 	return string.format("%dd", seconds // 86400)
 end
 
+-- How long ago `at` (os.time() seconds) was, in words: "12m ago".
+function M.ago(at)
+	local minutes = math.floor((os.time() - at) / 60)
+	if minutes < 1 then return "just now" end
+	if minutes < 60 then return tostring(minutes) .. "m ago" end
+	local hours = math.floor(minutes / 60)
+	return if hours < 48 then tostring(hours) .. "h ago" else tostring(math.floor(hours / 24)) .. "d ago"
+end
+
 -- Seconds since 1970 of an ISO "…Z" time, in plain arithmetic: os.time would
 -- read the fields as local time.
 function M.epoch(at)
