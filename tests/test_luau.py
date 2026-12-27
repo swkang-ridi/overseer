@@ -115,8 +115,9 @@ class LuauTests(unittest.TestCase):
     def test_sort(self):
         self.run_tests("sort")
 
-    def test_store(self):
-        self.run_tests("store")
+    def test_groups(self):
+        self.run_tests("groups", prefs="return {}\n",
+                       store='local tern = require("./stub").tern\n' + (ROOT / "store.luau").read_text())
 
     def test_remote(self):
         self.run_tests("remote")

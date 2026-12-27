@@ -45,6 +45,11 @@ end
 -- "running": idle, but a program it started still runs (another machine's only).
 local AGENT_RANK = { waiting = 4, failed = 3, done = 2, working = 1, running = 1 }
 
+-- The one of two states (nil: none) that needs you more.
+local function urgent(a, b)
+	return if (AGENT_RANK[b] or 0) > (AGENT_RANK[a] or 0) then b else a
+end
+
 -- Agent activity in this window, per session id (as a string) and per
 -- pane id: "waiting" (it asked you something), "failed" or "done"
 -- (its turn ended while you looked elsewhere), or "working".
@@ -220,4 +225,5 @@ return {
 	tabRows = tabRows,
 	setState = setState,
 	due = due,
+	urgent = urgent,
 }

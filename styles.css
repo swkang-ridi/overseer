@@ -13,11 +13,57 @@
    face here, and machine strings (branches, paths) back in mono below. */
 .sf-main [data-role='overseer.navigator'] {
   gap: 10px;
+  flex: 1 0 auto;
   color: var(--t1);
   font: 400 13px/18px var(--sans);
 }
+/* The space between projects is their own padding: a dragged one lands on
+   whichever is under the pointer, and over a gap it would go back. */
+.sf-main [data-role='overseer.projects'],
+.sf-main [data-role='overseer.groupProjects'],
+.sf-main [data-role='overseer.group'] {
+  gap: 0;
+}
 .sf-main [data-role='overseer.projects'] {
-  gap: 10px;
+  margin-top: -5px;
+}
+.sf-main [data-role='overseer.groups'] {
+  gap: 5px;
+}
+.sf-main [data-role='overseer.groups'] + [data-role='overseer.projects'],
+.sf-main [data-role='overseer.rest'] {
+  margin-top: -10px;
+}
+.sf-main [data-role='overseer.rest'] {
+  flex: 1 0 48px;
+  border-radius: 10px;
+}
+/* Open, a group ends in its last project's padding. */
+.sf-main [data-role='overseer.group'][data-mark='folded'] {
+  padding-bottom: 5px;
+}
+/* A group's projects hang from a line under its chevron. */
+.sf-main [data-role='overseer.groupProjects'] {
+  margin-left: 7px;
+  padding-left: 8px;
+  border-left: 1px solid var(--l2);
+}
+.sf-main [data-role='overseer.groupHeader'] {
+  align-items: center;
+  gap: 6px;
+  border-radius: var(--r-chip);
+}
+/* A project let go on the header joins the group, and one let go below them
+   all leaves its own, so these light up, in place of Tern's line above or
+   below them. Tern draws that line in the container the project comes from. */
+.sf-main [data-role='overseer.groupHeader'].sf-drop-at {
+  background: rgb(from var(--accent) r g b / 18%);
+}
+.sf-main [data-role='overseer.rest'].sf-drop-at {
+  background: rgb(from var(--accent) r g b / 9%);
+}
+.sf-main:has([data-role='overseer.groupHeader'].sf-drop-at, [data-role='overseer.rest'].sf-drop-at) .sf-drop-mark {
+  display: none;
 }
 /* The canvas's main region scrolls the panel. Tern insets the canvas
    (`.tv-cover`) by --tv-px on each side and clips it, so the overlay scrollbar
@@ -58,18 +104,21 @@
 }
 .sf-main [data-role='overseer.project'] {
   gap: 5px;
+  padding: 5px 0;
 }
 .sf-main [data-role='overseer.projectHeader'] {
   padding: 0 0 2px;
 }
-.sf-main [data-role='overseer.projectToggle'] {
+.sf-main [data-role='overseer.projectToggle'],
+.sf-main [data-role='overseer.groupToggle'] {
   gap: 4px;
   min-width: 0;
   padding: 2px 6px 2px 2px;
   border-radius: var(--r-chip);
   color: var(--t2);
 }
-.sf-main [data-role='overseer.projectToggle']:hover {
+.sf-main [data-role='overseer.projectToggle']:hover,
+.sf-main [data-role='overseer.groupToggle']:hover {
   color: var(--t1);
   background: var(--l1);
 }

@@ -19,6 +19,7 @@ local Sort = require("./sort")
 local Adopt = require("./adopt")
 local Pulls = require("./pulls")
 local Gone = require("./gone")
+local Groups = require("./groups")
 
 local cache = {}
 -- Helper liveness probes: job id -> true while `kill -0` runs; dead[id] once it failed.
@@ -126,14 +127,6 @@ local function ticketFor(project, worktree)
 	return { id = id, url = "https://linear.app/" .. workspace .. "/issue/" .. id }
 end
 
-local function ago(seconds)
-	local minutes = math.floor((os.time() - seconds) / 60)
-	if minutes < 1 then return "just now" end
-	if minutes < 60 then return tostring(minutes) .. "m ago" end
-	local hours = math.floor(minutes / 60)
-	return if hours < 48 then tostring(hours) .. "h ago" else tostring(math.floor(hours / 24)) .. "d ago"
-end
-
 local function model(cx)
 	local sessions = Store.sessionsById(cx)
 	local names = Store.records("worktree-names")
@@ -175,6 +168,7 @@ local function model(cx)
 		notice = if notice and os.time() - notice.at < NOTICE_KEEP_S then notice else nil,
 	}
 	local current = cx.sessions:current()
+	local rows = {}
 	for _, project in Store.projects() do
 		local entry = cache[project.id]
 		-- Agent coordination is opt-in per repository; off, none of its marks show.
@@ -184,7 +178,7 @@ local function model(cx)
 			loading = not entry or entry.loading ~= nil, error = entry and entry.error, worktrees = {}, hiddenIced = 0,
 			total = entry and entry.worktrees and #entry.worktrees or 0,
 			host = project.host and Remote.label(project), offline = not Remote.connected(cx, project),
-			sort = project.sort,
+			sort = project.sort, group = project.group,
 			coordination = coordinating, coordinationKnown = entry ~= nil and entry.coordination ~= nil,
 		}
 		local ownerOf = Rails.owners(entry, creatingParents[project.id])
@@ -231,6 +225,7 @@ local function model(cx)
 			table.insert(items, item)
 			byPath[worktree.path] = item
 		end
+		for _, item in items do row.agent = Agents.urgent(row.agent, item.agent) end
 		items = Sort.order(items, ownerOf, project.sort, entry and entry.created)
 		-- Sub-worktrees go under their owner, Ice Box ones last. An iced owner
 		-- parks its sub-worktrees with it; the active one always shows.
@@ -243,7 +238,7 @@ local function model(cx)
 				if item.active then owner.activeChild = true end
 				local checkin = rails.checkin[item.path]
 				-- Wall-clock seconds only (values from before that change are ignored).
-				item.checkin = if coordinating and type(checkin) == "number" and checkin > 1e9 then ago(checkin) else nil
+				item.checkin = if coordinating and type(checkin) == "number" and checkin > 1e9 then Ended.ago(checkin) else nil
 			end
 		end
 		-- The overseer badge marks where Overseer's messages for a family land:
@@ -322,6 +317,7 @@ local function model(cx)
 			local session = Store.boundSession(path, sessions, bindings)
 			if session then
 				if session.id == current.id then result.activePath = path end
+				row.agent = Agents.urgent(row.agent, activity.sessions[tostring(session.id)])
 				local prefix = project.name .. " / "
 				local name = tostring(session.name or path)
 				table.insert(row.worktrees, {
@@ -331,7 +327,13 @@ local function model(cx)
 				})
 			end
 		end
-		table.insert(result.projects, row)
+		table.insert(rows, row)
+	end
+	result.groups, result.projects = Groups.split(rows)
+	local foldedGroups = Groups.folded()
+	for _, group in result.groups do
+		group.folded = foldedGroups[group.name] == true
+		for _, row in group.projects do group.agent = Agents.urgent(group.agent, row.agent) end
 	end
 	return result
 end
@@ -1085,6 +1087,7 @@ end
 
 Rails.init({ cache = cache, findWorktree = findWorktree, redraw = redraw, report = report, lost = lost })
 Picker.init({ navigator = navigator, notificationLabel = notificationLabel, report = report })
+Groups.init({ report = report, redraw = redraw })
 
 -- Shows the worktree's session, creating and binding one when it has none.
 -- The panel follows into it (see follow).
@@ -2444,7 +2447,29 @@ local function canvasAction(ev, cx)
 	elseif string.sub(ev.act, 1, 5) == "sort-" then setSort(cx, view.projectId(ev.node), ev.act)
 	elseif ev.act == "move-project" then
 		local id, to = view.movedProject(ev.item), tonumber(ev.value)
-		if id and to and Store.moveProject(id, to) then redraw(cx) end
+		if id and to and Groups.place(id, view.groupName(ev.node), to) then redraw(cx) end
+	elseif ev.act == "drop-project" then
+		local id, other = view.movedProject(ev.item), view.movedProject(ev.node)
+		if id and other and Groups.beside(id, other, ev.value == "after") then redraw(cx) end
+	elseif ev.act == "drop-group" then
+		-- On the header, so first in the group.
+		local id, name = view.movedProject(ev.item), view.groupName(ev.node)
+		if id and name and Groups.place(id, name, 0) then redraw(cx) end
+	elseif ev.act == "drop-loose" then
+		-- Below them all: last of the projects in no group.
+		local id = view.movedProject(ev.item)
+		if id and Groups.place(id, nil) then redraw(cx) end
+	elseif ev.act == "move-group" then
+		local name, to = view.groupName(ev.item), tonumber(ev.value)
+		if name and to and Groups.move(name, to) then redraw(cx) end
+	elseif ev.act == "fold-group" then
+		Groups.toggle(view.groupName(ev.value))
+		redraw(cx)
+	elseif ev.act == "choose-group" then Groups.choose(cx, view.projectId(ev.node))
+	elseif ev.act == "rename-group" then Groups.askName(cx, view.groupName(ev.node))
+	elseif ev.act == "ungroup" then
+		Groups.ungroup(view.groupName(ev.node))
+		redraw(cx)
 	elseif ev.act == "remove-project" then
 		requestProjectRemoval(cx, view.projectId(ev.node))
 	elseif ev.act == "coordination-on" then
@@ -2495,6 +2520,7 @@ for _, act in {
 	"make-lead", "create-child", "coordination-on", "coordination-off", "open-branch", "restore-project",
 	"toggle-awake", "awake-on", "awake-auto", "awake-off", "connect",
 	"sort-name", "sort-created", "sort-recent", "move-project",
+	"drop-project", "drop-group", "drop-loose", "move-group", "fold-group", "choose-group", "rename-group", "ungroup",
 } do CANVAS_ACTIONS[act] = true end
 
 -- Clicks only queue their work (see userAction): an overrun here would pause

@@ -37,7 +37,7 @@ When debugging an overrun, read the log: `exceeded its budget; paused … hook="
 
 | File | What lives there |
 |---|---|
-| `store.luau` | Reading Overseer's kv records: `records`, the project registry (`projects`, `projectById`, `moveProject`) and session bindings (`boundSession`). |
+| `store.luau` | Reading Overseer's kv records: `records`, the project registry (`projects`, `projectById`) and session bindings (`boundSession`). |
 | `agents.luau` | Agents and panes in this window: their states (`agentActivity`, `listAgents`, `setState`) and a worktree's rows (`tabRows`). |
 | `rails.luau` | Families of worktrees: who owns whom (`owners`), the overseer session (`leadOf`), the coordination relays (`tell`, `flushRails`, `onAgentChange`, `deliverMail`) and briefs (`startBriefs`). `init` gives it the window's cache and functions. |
 |`ended.luau`|When each agent last finished a turn (kv `agents-ended`), its short form (`label`), and reading it once from omp's session file for panes without a record (`backfill`).|
@@ -67,6 +67,7 @@ When debugging an overrun, read the log: `exceeded its budget; paused … hook="
 | `managed.luau` | Which worktrees the panel lists (`select`): the ones Overseer created, noted by `finish` when a creation job ends, sub-worktrees linked under them, and the ones you added or took out (`show`). |
 | `windows.luau` | Sharing between Tern windows, each running its own Overseer: every window's running agents (kv `agent-panes`; `publish`, `others`), and which window starts a brief (`briefElsewhere`). |
 | `cleanup.luau` | **Clean up merged worktrees…**: the search (`open`), picking, and the deletions it starts two at a time from the tick (`pump`), each through `beginRemoval` with its own checks. |
+|`groups.luau`|Project groups: reading them (`split`), moving projects and groups (`place`, `beside`, `move`), and their menus' questions (`choose`, `askName`).|
 |`gone.luau`|Closes the session of a worktree removed outside Overseer once nothing in it is worth reading (`sweep`, from the tick).|
 | `blanks.luau` | Canvas panes with nothing in them (`check`): still loading after a start, or lost with the session daemon. `follow` waits for the first kind and replaces the panel when it's the second. |
 | `companion.luau` | Brings another plugin's panel docked right under the Projects panel along when it moves to another tab (`under`, `dock`). Only the plugins in `OWNERS`. |
@@ -79,13 +80,14 @@ Tern's plugin KV (`~/Library/Application Support/Tern/plugin-data/overseer/kv.js
 
 | Key | Shape | Notes |
 |---|---|---|
-|`projects`|`[{id, name, path, base, linear?, host?, sort?}]`|In the panel's order, which dragging a project changes. `id` is the repository's shared Git directory, so linked checkouts dedupe. `linear` overrides the CLI workspace. `sort` is `"created"` or `"recent"` (none: by name). `host = {name, address}` is the remote host it's on; its `id`, `path` and worktree paths are then `ssh://<name>/<path>`, in every record.|
+|`projects`|`[{id, name, path, base, linear?, host?, sort?, group?}]`|In the panel's order, which dragging a project changes. `group` is its group's name; a group has no record of its own (see Project groups). `id` is the repository's shared Git directory, so linked checkouts dedupe. `linear` overrides the CLI workspace. `sort` is `"created"` or `"recent"` (none: by name). `host = {name, address}` is the remote host it's on; its `id`, `path` and worktree paths are then `ssh://<name>/<path>`, in every record.|
 | `worktree-names` | `{[projectId]: {[path]: name}}` | Display names. Removed when Overseer deletes the worktree, or when a refresh finds it gone. |
 | `sessions` | `{[path]: {id, host, project}}` | Worktree → Tern session binding. A refresh drops bindings of gone worktrees whose session is closed. |
 | `parent-homes` | `{[projectId]: {[branch]: path}}` | The worktree each branch with sub-worktrees was last out in; see Sub-worktrees. |
 | `icebox` | `{[projectId]: {[path]: true}}` | Parked worktrees. `show-icebox` is the header toggle. |
 | `folded` | `{[projectId]: {[path]: true}}` | Collapsed worktrees: only the line with their name shows. |
 | `created-worktrees` | `{[projectId]: {paths = {[path]: true}, pending = {[branch]: succeeded}, hidden = {[path]: true}, imported}}` | The worktrees the panel lists (see `managed.luau`). `pending` holds finished creations until a listing gives their path; `hidden` holds what you removed from the panel; `imported` says creations from before this record were read from `ops.log`. |
+|`groups-folded`|`{[name]: true}`|Collapsed project groups.|
 | `jobs` | `{[id]: {kind = "create" \| "remove", project, receipt, pane, …}}` | Running creations and deletions; creations also carry `branch`, `displayName?`, `parent?` (the branch a sub-worktree goes under), `source?` (`"branch"` or `"pr"`; none for a new branch), `track?` (the remote branch an existing branch's local one is made from), `pr?` (the pull request's number) and `agentPrompt?`. Persisted so a plugin reload doesn't lose them. |
 | `panel-open`, `panel-share` | `boolean`, `number` | Whether you want the Projects panel shown (the shortcut sets it), and its width as a share of the tab. |
 | `agents-finished` | `{[paneId]: "done" \| "failed"}` | Agent turns that ended while their tab wasn't shown. Cleared when the tab is shown, the agent starts again, or the pane closes. |
@@ -161,6 +163,8 @@ Then the page opens `tern-overseer:create?project=…&branch=…&name=…&parent
 
 **Remove project.** Drops the project from `projects` and its in-memory cache; refuses while a creation or deletion runs for it. `worktree-names`, `icebox`, `folded` and `sessions` stay, so adding the repository again brings them back.
 
+**Project groups.** A project's `group` names its group, which exists as long as a project is in it, so there are no empty groups and nothing to clean up. `Groups.split` turns the flat list into the panel's: the groups in the order of their first projects, then the projects in none. Every change goes through it and writes the list back in that order; an added or restored project may stand anywhere in between. Groups are above the rest because Tern drops a dragged node only outside its own `drag` container, so a project in none could never be dropped on a group among them. The containers are `groups` (`move-group`), each group's `projects` and the panel's `projects` (`move-project`: a new place in the same one). Between containers a project lands on another one (`drop-project`, before or after it, in its group), on a group's header (`drop-group`, first in it), or on the rest of the panel below them all (`rest`, `drop-loose`: last of the projects in none). Between containers there must be no dead space: a project's old place closes once it's over a `drop` node, which moves everything below up, and over nothing it opens again. So `rest` fills the panel and the space between projects is their padding, not a gap. `drop` is only set while there are groups. Folded, a group's projects aren't built at all, and its header shows the most urgent agent state in it (`Agents.urgent`).
+
 **Ticket links.** `ticketOf` takes the first uppercase `ABC-123` in the branch (`%f[%w](%u[%u%d]*%-%d+)%f[%W]`), so `chore/stage-1` doesn't count. The workspace is `project.linear`, else the slug from `linear auth whoami` (looked up once; ↻ retries a failure). URL: `https://linear.app/<workspace>/issue/<id>`.
 
 **Visualize PR.** `visualize.diagrams`: `wt.pull_request_meta` (`gh pr view --json …`, with base and head commits) and `wt.pull_request_diff` (`gh pr diff > file`) write the PR into `pr-lens/<key>.work/`. `omp -p --no-session --no-extensions --no-skills --no-title --tools=read,grep,glob "<prompt>"` runs in the worktree with a 10-minute timeout: the prompt points it at the vendored `skills/pr-lens/` rules, the PR files and the checkout, gives it the `provenance` from GitHub's metadata, and asks for one PR Lens graph document (`schemaVersion` 0.1.1) in a fenced JSON block. Overseer validates it with the PR Lens CLI (`@coldtea/pr-lens-cli`, pinned in `CLI`) and, if it fails, sends the failures back to omp once. The CLI runs on omp's own runtime: omp is a compiled Bun executable, and `BUN_BE_BUN=1 omp x --bun <package>` makes it act as `bun x`, so no Node.js or separate Bun is needed (the package is fetched from npm on first use, then cached). Then `pr-lens render --theme both` (with the worktree's `.github/pr-lens.yml` if it has one, else `--no-config`) writes the SVGs, and `page` builds `index.html`: the PR's title, summary and numbers, the walkthrough with its steps in words, then each view. `visualizePr` shows progress on a canvas, then opens the page in a browser block in the canvas's place (`cx.browser:call{op = "open", how = "over"}`; `cx:open` would show a `file://` URL in the editor) and closes the canvas. Nothing is published: never `canvas push`. The read-only guarantee is omp's tool allow-list. Keep it that way: never add shell, edit or write tools, and never let it call `gh`; Overseer runs the CLI itself.
@@ -180,7 +184,7 @@ What the user sees, precisely. README.md summarizes this; when behavior changes,
    - **New branch** (the default) makes a branch from the project's base branch. It refuses a name that's already a branch here or on a remote.
    - **Existing branch** lists your branches without a worktree and remote branches you don't have locally, newest first; type to filter, ↑↓ to pick. A remote branch gets a local branch tracking it. Overseer doesn't fetch, so fetch a newly pushed branch first.
    - **Pull request** lists the repository's open pull requests (with the GitHub CLI); type a number, title, branch or author, or paste the PR's link. Worktrunk fetches its branch, a fork's too, so you can review it, run it, and push to it.
-5. **Reorder projects:** drag a project, by its name or anywhere in it, above or below another. A click still collapses or opens as before.
+5. **Reorder and group projects:** drag a project, by its name or anywhere in it, above or below another. A click still collapses or opens as before. **Move to group…** on its menu puts it in a group, a new one or one you have; a project is in one group at most, on whichever machine it is. Groups stand above the other projects, each under its name: click that to collapse the group, and its state mark then shows the agent in it that most needs you. Drag a group by its name to reorder the groups; drag a project onto a group's name or between its projects to add it, and out below the groups to take it out. A group ends with its last project.
 6. **Everything else is a right-click away** (see [the menus](#the-menus)).
 
 The panel stays on the left of whichever tab you're looking at, across every session, and keeps the width you give it. Each project is a local Git repository, each worktree Overseer created is a row, and its open panes are listed under it, one row each, so both sides of a split show. In the worktree you're in, click a pane's row to jump to it; in any other, its rows open the worktree; hover a worktree row for its branch, path, uncommitted changes and PR.
@@ -230,7 +234,13 @@ A tab you named keeps that name in its row, unless it is split; then each row ha
 | **Clean up merged worktrees…** | Lists the worktrees whose work is done, by folder and with their size, and deletes the ones you tick. Includes worktrees made outside Overseer. Listed: the branch has a merged pull request with all of its commits and none open, no uncommitted or untracked files, no open session, no program running in the directory, not locked. **.env** marks one with an ignored `.env` file, which would be lost |
 | **Project settings…** | Opens Settings: the project's base branch (where new worktrees start from), Linear workspace (where ticket links point) and agent coordination |
 |**Sort by name** · **newest** · **last activity**|The order of the project's worktrees; sessions keep their place in theirs. Name: the one the row shows. Newest: the one made last on top. Last activity: agents at work or waiting first, then the most recently finished, a sub-worktree's counting for its owner too. The primary checkout stays on top, creations in progress next and the Ice Box last|
+|**Move to group…**|Puts the project in a group: one you have, a **New group…**, or **No group**|
 | **Remove project…** | Stops showing it. The repository, worktrees and sessions stay, and adding it again brings back its names and Ice Box. **Undo** on its notification puts it back right away. |
+
+|On a group||
+|---|---|
+|**Rename group…**|Changes its name; two groups can't share one|
+|**Ungroup**|Takes the group apart; its projects stay, on top of the ones in no group|
 
 On an agent's row, **Make overseer session** picks which of a worktree's agents gets Overseer's messages.
 

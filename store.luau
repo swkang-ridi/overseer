@@ -20,22 +20,6 @@ local function projectById(id)
 	return nil
 end
 
--- Puts a project at a new 0-based place in the panel's order; whether it moved.
-local function moveProject(id, to)
-	local all = projects()
-	for index, project in all do
-		if project.id == id then
-			local place = math.clamp(to + 1, 1, #all)
-			if place == index then return false end
-			table.remove(all, index)
-			table.insert(all, place, project)
-			tern.kv.set("projects", all)
-			return true
-		end
-	end
-	return false
-end
-
 local function sessionsById(cx)
 	local result = {}
 	for _, session in cx.sessions:list() do result[tostring(session.id)] = session end
@@ -56,7 +40,6 @@ return {
 	records = records,
 	projects = projects,
 	projectById = projectById,
-	moveProject = moveProject,
 	sessionsById = sessionsById,
 	boundSession = boundSession,
 }
