@@ -108,6 +108,9 @@ class LuauTests(unittest.TestCase):
     def test_sort(self):
         self.run_tests("sort")
 
+    def test_store(self):
+        self.run_tests("store")
+
     def test_remote(self):
         self.run_tests("remote")
 

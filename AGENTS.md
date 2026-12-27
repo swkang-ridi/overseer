@@ -37,7 +37,7 @@ When debugging an overrun, read the log: `exceeded its budget; paused … hook="
 
 | File | What lives there |
 |---|---|
-| `store.luau` | Reading Overseer's kv records: `records`, the project registry (`projects`, `projectById`) and session bindings (`boundSession`). |
+| `store.luau` | Reading Overseer's kv records: `records`, the project registry (`projects`, `projectById`, `moveProject`) and session bindings (`boundSession`). |
 | `agents.luau` | Agents and panes in this window: their states (`agentActivity`, `listAgents`, `setState`) and a worktree's rows (`tabRows`). |
 | `rails.luau` | Families of worktrees: who owns whom (`owners`), the overseer session (`leadOf`), the coordination relays (`tell`, `flushRails`, `onAgentChange`, `deliverMail`) and briefs (`startBriefs`). `init` gives it the window's cache and functions. |
 |`ended.luau`|When each agent last finished a turn (kv `agents-ended`), its short form (`label`), and reading it once from omp's session file for panes without a record (`backfill`).|
@@ -77,7 +77,7 @@ Tern's plugin KV (`~/Library/Application Support/Tern/plugin-data/overseer/kv.js
 
 | Key | Shape | Notes |
 |---|---|---|
-|`projects`|`[{id, name, path, base, linear?, host?, sort?}]`|`id` is the repository's shared Git directory, so linked checkouts dedupe. `linear` overrides the CLI workspace. `sort` is `"created"` or `"recent"` (none: by name). `host = {name, address}` is the remote host it's on; its `id`, `path` and worktree paths are then `ssh://<name>/<path>`, in every record.|
+|`projects`|`[{id, name, path, base, linear?, host?, sort?}]`|In the panel's order, which dragging a project changes. `id` is the repository's shared Git directory, so linked checkouts dedupe. `linear` overrides the CLI workspace. `sort` is `"created"` or `"recent"` (none: by name). `host = {name, address}` is the remote host it's on; its `id`, `path` and worktree paths are then `ssh://<name>/<path>`, in every record.|
 | `worktree-names` | `{[projectId]: {[path]: name}}` | Display names. Removed when Overseer deletes the worktree, or when a refresh finds it gone. |
 | `sessions` | `{[path]: {id, host, project}}` | Worktree → Tern session binding. A refresh drops bindings of gone worktrees whose session is closed. |
 | `parent-homes` | `{[projectId]: {[branch]: path}}` | The worktree each branch with sub-worktrees was last out in; see Sub-worktrees. |
@@ -176,7 +176,8 @@ What the user sees, precisely. README.md summarizes this; when behavior changes,
    - **New branch** (the default) makes a branch from the project's base branch. It refuses a name that's already a branch here or on a remote.
    - **Existing branch** lists your branches without a worktree and remote branches you don't have locally, newest first; type to filter, ↑↓ to pick. A remote branch gets a local branch tracking it. Overseer doesn't fetch, so fetch a newly pushed branch first.
    - **Pull request** lists the repository's open pull requests (with the GitHub CLI); type a number, title, branch or author, or paste the PR's link. Worktrunk fetches its branch, a fork's too, so you can review it, run it, and push to it.
-5. **Everything else is a right-click away** (see [the menus](#the-menus)).
+5. **Reorder projects:** drag a project, by its name or anywhere in it, above or below another. A click still collapses or opens as before.
+6. **Everything else is a right-click away** (see [the menus](#the-menus)).
 
 The panel stays on the left of whichever tab you're looking at, across every session, and keeps the width you give it. Each project is a local Git repository, each worktree Overseer created is a row, and its open panes are listed under it, one row each, so both sides of a split show. In the worktree you're in, click a pane's row to jump to it; in any other, its rows open the worktree; hover a worktree row for its branch, path, uncommitted changes and PR.
 
@@ -388,6 +389,7 @@ Other conventions:
 - A plugin reload during a Visualize PR run, including the one Tern does when you edit a file in a linked plugin, ends the run and leaves its tab on the progress message. Run it again.
 - On a remote host Overseer only shows worktrees and opens their sessions; it doesn't create or delete them. A worktree's session there is found again by Tern's session and host ids, so connecting to several hosts in another order can leave it unlinked: a click then opens a new one.
 - Multiple Tern windows work but haven't been exhaustively tested together.
+- A project you're dragging springs back if the panel redraws with new contents mid-drag (an agent's state, a row's `5m`); drag it again. Tern cancels a drag when anything inside the `drag` container changes, a partial `canvas:set` (`set`) too, and tells the plugin nothing until the release, so Overseer can't hold its draws. A busy panel changed 4 times in 200 s.
 - Coordination runs on one machine: the mailbox and notes live in the repository's Git directory. Overseer's wake-ups and briefs reach any agent CLI; the family summary, notes and agent-to-agent messages need omp.
 - Agents' messages don't wait for an answer; a reply arrives later as a new message.
 - Only a worktree's overseer session is wired to its parent: another agent in the same sub-worktree that gets stuck doesn't wake the parent, though an omp one's notes still reach the family.

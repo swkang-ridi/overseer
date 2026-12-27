@@ -2,6 +2,12 @@
 
 What changed in each Overseer release, newest first. Settings › Help & Diagnostics › Changelog shows the same.
 
+## 2.34.0 (2026-12-27)
+
+### Added
+
+- **Reorder projects by dragging**: press on a project's name, or anywhere in the project, and drag it above or below another. The order stays after a restart, and Settings lists projects in it too
+
 ## 2.33.1 (2026-12-26)
 
 ### Changed
