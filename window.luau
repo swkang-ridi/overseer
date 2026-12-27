@@ -18,6 +18,7 @@ local Ended = require("./ended")
 local Sort = require("./sort")
 local Adopt = require("./adopt")
 local Pulls = require("./pulls")
+local Gone = require("./gone")
 
 local cache = {}
 -- Helper liveness probes: job id -> true while `kill -0` runs; dead[id] once it failed.
@@ -606,7 +607,8 @@ end
 -- shell) leave their records behind. After a listing succeeds, a recorded path
 -- that is neither listed nor on disk is gone: its display name and Ice Box
 -- entry are dropped, and so is its session binding unless that session is
--- still open, in which case the panel flags it (`entry.gone`) for you to close.
+-- still open, in which case the panel flags it (`entry.gone`) for you to close
+-- (Gone.sweep closes one with only empty terminals).
 -- `worktrees` is Git's whole listing, not only the ones the panel shows.
 local function reconcileGone(cx, project, entry, worktrees)
 	local listed = {}
@@ -622,13 +624,15 @@ local function reconcileGone(cx, project, entry, worktrees)
 	local bindings, unbound = Store.records("sessions"), false
 	for path, binding in bindings do
 		if binding.project == project.id and gone(path) then
-			if Store.boundSession(path, sessions, bindings) then
+			local open = Store.boundSession(path, sessions, bindings) ~= nil
+			local closed = Gone.closed(path, open)
+			if open then
 				entry.gone[path] = true
 				if not before[path] then
 					oplog.write("info", { op = "worktree", event = "gone", project = project.name, path = path,
 						detail = "removed outside Overseer; its session is still open" })
 				end
-			else
+			elseif closed then
 				bindings[path] = nil
 				unbound = true
 				oplog.write("info", { op = "worktree", event = "gone", project = project.name, path = path,
@@ -1206,6 +1210,8 @@ local function closeManagedSession(cx, path, expected, back)
 	tern.kv.set("sessions", bindings)
 	return true
 end
+
+Gone.init({ cache = cache, close = closeManagedSession, redraw = redraw })
 
 -- The session shown now and the one before it.
 local visits = { now = nil, before = nil }
@@ -2655,6 +2661,7 @@ tick = function(cx)
 	if clocks then
 		lastTickDraw = tern.now()
 		if up ~= "" then separately("remote sessions", Adopt.sync) end
+		separately("gone sessions", Gone.sweep)
 	end
 	followSoon(not clocks)
 end

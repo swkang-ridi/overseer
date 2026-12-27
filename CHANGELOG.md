@@ -2,6 +2,13 @@
 
 What changed in each Overseer release, newest first. Settings › Help & Diagnostics › Changelog shows the same.
 
+## 2.35.2 (2026-12-27)
+
+### Fixed
+
+- A **Worktree gone** row goes away by itself, with its session, when that session holds only empty terminals. One with an agent, or with anything to read in a terminal, stays until you close it
+- A **Worktree gone** row no longer disappears when Tern restarts, leaving its session open but out of the panel
+
 ## 2.35.1 (2026-12-27)
 
 ### Changed

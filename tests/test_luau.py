@@ -102,6 +102,10 @@ class LuauTests(unittest.TestCase):
         self.run_tests("adopt", remote=(ROOT / "remote.luau").read_text(), agents=ADOPT_AGENTS, managed="return {}\n", oplog="return {}\n",
                        store='local tern = require("./stub").tern\n' + (ROOT / "store.luau").read_text())
 
+    def test_gone(self):
+        self.run_tests("gone", remote=(ROOT / "remote.luau").read_text(), oplog="return { write = function() end }\n",
+                       store='local tern = require("./stub").tern\n' + (ROOT / "store.luau").read_text())
+
     def test_lineage(self):
         self.run_tests("lineage", worktrunk=LINEAGE_WORKTRUNK, oplog="return { write = function() end }\n")
 
