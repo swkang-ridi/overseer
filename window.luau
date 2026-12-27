@@ -329,11 +329,13 @@ local function model(cx)
 		end
 		table.insert(rows, row)
 	end
-	result.groups, result.projects = Groups.split(rows)
+	result.items = Groups.items(rows)
 	local foldedGroups = Groups.folded()
-	for _, group in result.groups do
-		group.folded = foldedGroups[group.name] == true
-		for _, row in group.projects do group.agent = Agents.urgent(group.agent, row.agent) end
+	for _, item in result.items do
+		if item.name then
+			item.folded = foldedGroups[item.name] == true
+			for _, row in item.projects do item.agent = Agents.urgent(item.agent, row.agent) end
+		end
 	end
 	return result
 end
@@ -2445,23 +2447,17 @@ local function canvasAction(ev, cx)
 		tern.kv.set("show-icebox", tern.kv.get("show-icebox") == false)
 		redraw(cx)
 	elseif string.sub(ev.act, 1, 5) == "sort-" then setSort(cx, view.projectId(ev.node), ev.act)
-	elseif ev.act == "move-project" then
-		local id, to = view.movedProject(ev.item), tonumber(ev.value)
-		if id and to and Groups.place(id, view.groupName(ev.node), to) then redraw(cx) end
-	elseif ev.act == "drop-project" then
-		local id, other = view.movedProject(ev.item), view.movedProject(ev.node)
-		if id and other and Groups.beside(id, other, ev.value == "after") then redraw(cx) end
-	elseif ev.act == "drop-group" then
-		-- On the header, so first in the group.
-		local id, name = view.movedProject(ev.item), view.groupName(ev.node)
-		if id and name and Groups.place(id, name, 0) then redraw(cx) end
-	elseif ev.act == "drop-loose" then
-		-- Below them all: last of the projects in no group.
-		local id = view.movedProject(ev.item)
-		if id and Groups.place(id, nil) then redraw(cx) end
-	elseif ev.act == "move-group" then
-		local name, to = view.groupName(ev.item), tonumber(ev.value)
-		if name and to and Groups.move(name, to) then redraw(cx) end
+	elseif ev.act == "move-item" then
+		local moved, to = view.card(ev.item), tonumber(ev.value)
+		if moved and to and Groups.within(moved, to) then redraw(cx) end
+	elseif ev.act == "drop-project" or ev.act == "drop-group" or ev.act == "drop-above" then
+		local moved, at = view.card(ev.item), view.card(ev.node)
+		if not moved or not at then return end
+		at.after, at.above = ev.act == "drop-project" and ev.value == "after", ev.act == "drop-above"
+		if Groups.drop(moved, at) then redraw(cx) end
+	elseif ev.act == "drop-last" then
+		local moved = view.card(ev.item)
+		if moved and Groups.drop(moved) then redraw(cx) end
 	elseif ev.act == "fold-group" then
 		Groups.toggle(view.groupName(ev.value))
 		redraw(cx)
@@ -2519,8 +2515,8 @@ for _, act in {
 	"close-session", "delete-worktree", "confirm", "confirm-all", "cancel", "tab", "fold", "move-under", "make-top-level",
 	"make-lead", "create-child", "coordination-on", "coordination-off", "open-branch", "restore-project",
 	"toggle-awake", "awake-on", "awake-auto", "awake-off", "connect",
-	"sort-name", "sort-created", "sort-recent", "move-project",
-	"drop-project", "drop-group", "drop-loose", "move-group", "fold-group", "choose-group", "rename-group", "ungroup",
+	"sort-name", "sort-created", "sort-recent",
+	"move-item", "drop-project", "drop-group", "drop-above", "drop-last", "fold-group", "choose-group", "rename-group", "ungroup",
 } do CANVAS_ACTIONS[act] = true end
 
 -- Clicks only queue their work (see userAction): an overrun here would pause
