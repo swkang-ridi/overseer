@@ -200,7 +200,7 @@ The panel stays on the left of whichever tab you're looking at, across every ses
 | ⌄ · › | Click to collapse the worktree to its name's line, hiding the line below it, its panes' rows and its sub-worktrees · expand it. A number beside it counts the sub-worktrees |
 | **2 new** | Overseer messages for this worktree's agent since you last looked |
 | **Worktree gone** | Removed outside Overseer; its session is still open |
-| **+3** · **1 PR** | Your other open PRs from branches this worktree had checked out, or a second one of its branch; **1 PR** when its own branch has none. Click for a list by target branch; picking one opens it |
+| **+4** · **1 PR** | The worktree has several PRs: its branch's, in whose state color the count shows, and your open ones from branches it had checked out, or a second one of its branch. It stands in for the PR icon and number · its own branch has none and another has one. Click for a list by target branch; picking one opens it |
 | PR icon · Linear logo | The PR's state · the ticket the branch names (`feat/ENG-123-…`). With **Pull request number** on in Settings, a **PR#1234** label in the PR's state color comes first |
 | 🧊 | Parked in the Ice Box |
 | **Working** · **Waiting** on a pane's row | That pane's agent is working · is waiting for your answer |
