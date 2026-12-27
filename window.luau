@@ -2409,6 +2409,9 @@ local function canvasAction(ev, cx)
 		tern.kv.set("show-icebox", tern.kv.get("show-icebox") == false)
 		redraw(cx)
 	elseif string.sub(ev.act, 1, 5) == "sort-" then setSort(cx, view.projectId(ev.node), ev.act)
+	elseif ev.act == "move-project" then
+		local id, to = view.movedProject(ev.item), tonumber(ev.value)
+		if id and to and Store.moveProject(id, to) then redraw(cx) end
 	elseif ev.act == "remove-project" then
 		requestProjectRemoval(cx, view.projectId(ev.node))
 	elseif ev.act == "coordination-on" then
@@ -2458,7 +2461,7 @@ for _, act in {
 	"close-session", "delete-worktree", "confirm", "confirm-all", "cancel", "tab", "fold", "move-under", "make-top-level",
 	"make-lead", "create-child", "coordination-on", "coordination-off", "open-branch", "restore-project",
 	"toggle-awake", "awake-on", "awake-auto", "awake-off", "connect",
-	"sort-name", "sort-created", "sort-recent",
+	"sort-name", "sort-created", "sort-recent", "move-project",
 } do CANVAS_ACTIONS[act] = true end
 
 -- Clicks only queue their work (see userAction): an overrun here would pause

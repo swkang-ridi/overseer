@@ -73,6 +73,11 @@ function View.projectId(node)
 	return unhex(type(node) == "string" and node:match("%.p(%x+)%.header$") or nil)
 end
 
+-- The project a drag moved, from its card's id.
+function View.movedProject(item)
+	return unhex(type(item) == "string" and item:match("p(%x+)$") or nil)
+end
+
 -- A tab row's worktree path and pane id, from its node id (`…w<hex>.tab<pane>`).
 function View.tabTarget(node)
 	if type(node) ~= "string" then return nil, nil end
@@ -879,8 +884,15 @@ function View.render(model)
 			button("add", "Add your first project", "add", { variant = "primary", icon = "folder-plus" }),
 		}))
 	end
-	for _, project in ipairs(model.projects) do
-		table.insert(children, projectNode(model, project))
+	if #model.projects > 0 then
+		local projects = {}
+		for _, project in ipairs(model.projects) do
+			table.insert(projects, projectNode(model, project))
+		end
+		-- Tern moves a dragged project itself and reports only where it was let go.
+		table.insert(children, ui.node("col", {
+			key = "projects", role = "overseer.projects", drag = if #projects > 1 then "move-project" else nil,
+		}, projects))
 	end
 	return ui.node("col", { key = "overseer", role = "overseer.navigator" }, children)
 end

@@ -16,6 +16,9 @@
   color: var(--t1);
   font: 400 13px/18px var(--sans);
 }
+.sf-main [data-role='overseer.projects'] {
+  gap: 10px;
+}
 /* The canvas's main region scrolls the panel. Tern insets the canvas
    (`.tv-cover`) by --tv-px on each side and clips it, so the overlay scrollbar
    sat over the header's buttons and the rows' links. Running the cover to the
