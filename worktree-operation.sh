@@ -74,7 +74,7 @@ remove_worktree() {
     # target another tree. force-remove runs only after you confirmed the
     # worktree's uncommitted changes in Overseer. Without --no-delete-branch,
     # wt deletes the branch only when it's merged; unmerged branches stay.
-    local force=$1 keep_branch=$2 root common target_common git_dir branch changes
+    local force=$1 keep_branch=$2 root common target_common git_dir branch changes worktrees
     local args=()
     if [ "$keep_branch" = yes ]; then
         args+=(--no-delete-branch)
@@ -118,6 +118,15 @@ remove_worktree() {
     if [ "$status" -eq 0 ] && [ -e "$target" ]; then
         printf 'Removal returned success but the worktree path still exists.\n' >&2
         return 1
+    fi
+    # wt can remove the worktree and then fail on its branch: without the old
+    # file contents its merge check may end in an error. The branch is still
+    # there, as with an unmerged one, and the removal is done.
+    if [ "$status" -ne 0 ] && [ ! -e "$target" ] \
+        && worktrees=$(git -C "$repo" worktree list --porcelain) \
+        && ! printf '%s\n' "$worktrees" | /usr/bin/grep -Fxq -- "worktree $target"; then
+        printf 'The worktree is removed; wt then failed (exit %s), so its branch may still be there.\n' "$status" >&2
+        return 0
     fi
     return "$status"
 }
