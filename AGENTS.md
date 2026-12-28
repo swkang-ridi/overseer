@@ -272,7 +272,7 @@ A task's worktree can own the worktrees of its sub-tasks. When an agent splits a
   │ ○ fix/website-logging-levels
 ```
 
-- **Agents make them.** With the [omp integration](#omp-integration), an agent in a task's worktree creates the worktrees of its sub-tasks as sub-worktrees, and by default hands each one a brief so a fresh agent starts on it there, in a session of its own. Work started from the primary checkout, or unrelated to the task, gets an ordinary top-level worktree.
+- **Agents make them.** With the [omp integration](#omp-integration), an agent in a task's worktree creates the worktrees of its sub-tasks as sub-worktrees, and by default hands each one a brief so a fresh agent starts on it there, in a session of its own. For branches it works on one after another, the skill has it reuse a worktree instead, and remove the ones it made once their work is done. Work started from the primary checkout, or unrelated to the task, gets an ordinary top-level worktree.
 - **You make them** with **Create sub-worktree…** on a worktree's menu: the same page as **+**, and the new worktree lands under it.
 - **You arrange them** with **Move under…** and **Make top-level**.
 - **Each is a full worktree**, with its own session, menu, PR and ticket. Nesting is one level deep.
@@ -304,7 +304,7 @@ With [omp](https://omp.sh) installed, there's nothing to set up: each time Overs
 
 | Piece | What it does |
 |---|---|
-| `overseer-subworktree` skill | Teaches agents to create worktrees the right way: sub-worktrees for their task's sub-tasks, top-level worktrees otherwise |
+| `overseer-subworktree` skill | Teaches agents to create worktrees only for work that runs in parallel, and the right way: sub-worktrees for their task's sub-tasks, top-level worktrees otherwise|
 | `overseer-worktrees` rule | Stops an agent that types a raw `git worktree add` or `wt switch --create` and points it at the skill |
 | `overseer-rails` extension | Keeps the agents of a worktree family informed, when [coordination](#coordination) is on |
 
