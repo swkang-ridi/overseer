@@ -2,6 +2,12 @@
 
 What changed in each Overseer release, newest first. Settings › Help & Diagnostics › Changelog shows the same.
 
+## 2.37.1 (2026-12-28)
+
+### Fixed
+
+- A deleted worktree counts as deleted when only Worktrunk's check of its branch failed, as it can in a partial clone. Until now Overseer said **Worktree deletion failed** and left the **Delete:** tab open. The branch is kept unless its pull request into the base branch is merged
+
 ## 2.37.0 (2026-12-27)
 
 ### Added

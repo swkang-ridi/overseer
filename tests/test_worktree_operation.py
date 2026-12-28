@@ -245,6 +245,32 @@ class WorktreeOperationTests(unittest.TestCase):
         self.assertEqual(len(list(packs.glob("*.promisor"))), before)
         self.assertNotEqual(self.git("branch", "--list", "squashed"), "")
 
+    def failing_wt(self, before):
+        # Worktrunk that ends in an error, as when its merge check can't read a file.
+        script = self.root / "failing-wt"
+        script.write_text(f"#!/bin/bash\n{before}\nexit 5\n")
+        script.chmod(0o755)
+        return script
+
+    def test_removal_counts_as_done_when_only_the_branch_check_fails(self):
+        path, branch = self.worktree()
+        wt = self.failing_wt(f'"{WT}" "$@"')
+        receipt = self.root / "completion.status"
+        result = self.run_command(
+            "/bin/bash", HELPER, "remove-with-branch", wt, self.repo, path, branch, receipt, check=False)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(receipt.read_text(), "0\n")
+        self.assertFalse(path.exists())
+        self.assertIn("exit 5", result.stderr)
+
+    def test_removal_that_leaves_the_worktree_registered_fails(self):
+        path, branch = self.worktree()
+        wt = self.failing_wt(f"mv '{self.root}'/linked* '{self.root}/elsewhere'")
+        result = self.run_command(
+            "/bin/bash", HELPER, "remove-with-branch", wt, self.repo, path, branch,
+            self.root / "completion.status", check=False)
+        self.assertEqual(result.returncode, 5, result.stdout + result.stderr)
+
     def test_forced_removal_with_branch_deletes_merged_branch(self):
         path, branch = self.worktree("merged-branch")
         (path / "untracked.txt").write_text("unsaved work\n")
