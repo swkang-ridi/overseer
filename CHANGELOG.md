@@ -2,6 +2,12 @@
 
 What changed in each Overseer release, newest first. Settings › Help & Diagnostics › Changelog shows the same.
 
+## 2.38.0 (2026-12-28)
+
+### Changed
+
+- **Agents make fewer worktrees.** The omp skill and rule now have an agent reuse a worktree for branches it works on one after another, such as the same change for `main` and a staging branch, instead of making one per pull request. It creates one only for work that runs at the same time, and removes the ones it made once their work is done. Applies to omp sessions started after the update
+
 ## 2.37.1 (2026-12-28)
 
 ### Fixed
